@@ -1,30 +1,35 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
-  import ArrowClockwise from 'phosphor-svelte/lib/ArrowClockwiseIcon'
+  import { onMount, tick } from 'svelte'
   import ClockCounterClockwise from 'phosphor-svelte/lib/ClockCounterClockwiseIcon'
   import MagnifyingGlass from 'phosphor-svelte/lib/MagnifyingGlassIcon'
   import Warning from 'phosphor-svelte/lib/WarningIcon'
+  import AlbumGrid from './lib/AlbumGrid.svelte'
+  import AlbumHeader from './lib/AlbumHeader.svelte'
+  import { albumStats, groupOf } from './lib/albumStats'
   import { search } from './lib/api'
+  import ArtistHero from './lib/ArtistHero.svelte'
   import CheckLink from './lib/CheckLink.svelte'
-  import DiscographyPanel from './lib/DiscographyPanel.svelte'
+  import Cover from './lib/Cover.svelte'
+  import { downloads } from './lib/downloads.svelte'
   import DownloadsPanel from './lib/DownloadsPanel.svelte'
   import { hostLabel } from './lib/format'
   import FolderPicker from './lib/FolderPicker.svelte'
   import HelpView from './lib/HelpView.svelte'
   import Logo from './lib/Logo.svelte'
   import MobileNav from './lib/MobileNav.svelte'
-  import { applyTheme, prefs } from './lib/prefs.svelte'
-  import SettingsView from './lib/SettingsView.svelte'
-  import Toaster from './lib/Toaster.svelte'
-  import { downloads } from './lib/downloads.svelte'
   import NowBar from './lib/NowBar.svelte'
+  import { applyTheme, prefs } from './lib/prefs.svelte'
+  import { type Group, groupMirrors, type Sort, sortResults } from './lib/rank'
   import { recents } from './lib/recents.svelte'
   import ResultRow from './lib/ResultRow.svelte'
+  import SettingsView from './lib/SettingsView.svelte'
   import Sidebar from './lib/Sidebar.svelte'
-  import type { Discography, Host, Progress, SearchResult, Tier, View } from './lib/types'
+  import Toaster from './lib/Toaster.svelte'
+  import type { Album, Discography, Host, Progress, SearchResult, View } from './lib/types'
 
   type Tab = 'all' | 'lossless' | 'lossy'
-  type Sort = 'quality' | 'relevance' | 'size'
+  /** "albums": discography grid; "all": every link in one filterable list. */
+  type Mode = 'albums' | 'all'
 
   let view = $state<View>('search')
   let query = $state('')
@@ -34,66 +39,61 @@
   let warnings = $state<string[]>([])
   let progress = $state<Progress | null>(null)
   let results = $state<SearchResult[]>([])
+  let discography = $state<Discography | null>(null)
+  let selectedAlbum = $state<Album | null>(null)
+  let mode = $state<Mode>('albums')
   let tab = $state<Tab>('all')
   let sort = $state<Sort>('quality')
   let hostFilter = $state<Set<Host>>(new Set())
-  let discography = $state<Discography | null>(null)
-  let albumFilter = $state<string | null>(null)
   let connectionLost = $state(false)
   let stop: (() => void) | null = null
   let searchInput = $state<HTMLInputElement>()
+  let mainEl = $state<HTMLElement>()
 
   const examples = ['Ramones', 'Cock Sparrer', 'Perkele', 'The Clash']
   const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 
   $effect(() => {
-    const where = view === 'search' && searchedFor ? searchedFor : null
+    const where = view === 'search' && searchedFor ? (selectedAlbum?.title ?? searchedFor) : null
     document.title = where ? `${where} - Domu` : 'Domu'
   })
 
-  const tierRank: Record<Tier, number> = { lossless: 0, lossy: 1, unknown: 2 }
-  const sourceRank = { stream: 0, files: 1, filename: 2, page: 3, size: 4, none: 5 }
-
-  const counts = $derived({
-    all: results.length,
-    lossless: results.filter((r) => r.quality.tier === 'lossless').length,
-    lossy: results.filter((r) => r.quality.tier === 'lossy').length,
-  })
-  const hosts = $derived([...new Set(results.map((r) => r.host))])
+  const stats = $derived(albumStats(results))
+  const hasDiscography = $derived(!!discography && discography.albums.length > 0)
+  const albumsFound = $derived((discography?.albums ?? []).filter((a) => stats.has(a.title)).length)
   const coverOf = $derived(new Map((discography?.albums ?? []).map((a) => [a.title, a.id])))
 
-  const visible = $derived.by(() => {
-    const list = results.filter(
+  /** Hero art: first studio album with links, else the first album at all. */
+  const heroCover = $derived.by(() => {
+    const albums = discography?.albums ?? []
+    return (albums.find((a) => groupOf(a) === 'studio' && stats.has(a.title)) ?? albums[0])?.id ?? null
+  })
+  $effect(() => {
+    if (searchedFor && heroCover) recents.setCover(searchedFor, heroCover)
+  })
+
+  /** Counts follow the current scope: the open album, or the whole artist. */
+  const scoped = $derived(selectedAlbum ? results.filter((r) => r.album_match === selectedAlbum!.title) : results)
+  const counts = $derived({
+    all: scoped.length,
+    lossless: scoped.filter((r) => r.quality.tier === 'lossless').length,
+    lossy: scoped.filter((r) => r.quality.tier === 'lossy').length,
+    torrents: scoped.filter((r) => r.host === 'torrent').length,
+  })
+  const hosts = $derived([...new Set(scoped.map((r) => r.host))])
+
+  const filtered = $derived(
+    results.filter(
       (r) =>
         (tab === 'all' || r.quality.tier === tab) &&
         (hostFilter.size === 0 || hostFilter.has(r.host)) &&
-        (albumFilter === null || r.album_match === albumFilter),
-    )
-    const byQuality = (a: SearchResult, b: SearchResult) =>
-      tierRank[a.quality.tier] - tierRank[b.quality.tier] ||
-      (b.quality.bits ?? 0) - (a.quality.bits ?? 0) ||
-      (b.quality.bitrate ?? 0) - (a.quality.bitrate ?? 0) ||
-      sourceRank[a.quality.source] - sourceRank[b.quality.source]
-    return list.sort((a, b) => {
-      if (sort === 'size') return b.size - a.size
-      if (sort === 'relevance') return b.score - a.score || byQuality(a, b)
-      return byQuality(a, b) || b.score - a.score || a.album.localeCompare(b.album)
-    })
-  })
-
-  /** The same file (name without extension + exact size) on several hosts or
-   * pages collapses into one row; the best-ranked copy leads. */
-  const groups = $derived.by(() => {
-    const byKey = new Map<string, { lead: SearchResult; mirrors: SearchResult[] }>()
-    for (const r of visible) {
-      const stem = r.name.toLowerCase().replace(/\.[a-z0-9]{2,4}$/, '').trim()
-      const key = r.host !== 'torrent' && r.size > 0 && stem ? `${stem}|${r.size}` : r.id
-      const g = byKey.get(key)
-      if (g) g.mirrors.push(r)
-      else byKey.set(key, { lead: r, mirrors: [] })
-    }
-    return [...byKey.values()]
-  })
+        (!selectedAlbum || r.album_match === selectedAlbum.title),
+    ),
+  )
+  const groups = $derived(groupMirrors(sortResults(filtered, sort)))
+  /** Links that belong to no album: full discographies, tributes, compilations. */
+  const others = $derived(groupMirrors(sortResults(results.filter((r) => !r.album_match), 'quality')))
+  const best = $derived(selectedAlbum ? (sortResults(scoped, 'quality')[0] ?? null) : null)
 
   const checkedPct = $derived(progress && progress.links_found ? (progress.links_checked / progress.links_found) * 100 : 0)
 
@@ -107,7 +107,8 @@
     warnings = []
     progress = null
     discography = null
-    albumFilter = null
+    selectedAlbum = null
+    mode = 'albums'
     searchedFor = q
     recents.add(q)
     history.replaceState(null, '', `?q=${encodeURIComponent(q)}`)
@@ -156,6 +157,15 @@
     run()
   }
 
+  async function openAlbum(a: Album | null) {
+    selectedAlbum = a
+    tab = 'all'
+    hostFilter = new Set()
+    await tick()
+    mainEl?.scrollIntoView({ block: 'start' })
+    window.scrollTo({ top: 0 })
+  }
+
   onMount(() => {
     applyTheme(prefs.theme)
     downloads.loadSettings()
@@ -196,10 +206,59 @@
 
 <a class="skip" href="#contenido">Saltar al contenido</a>
 
+{#snippet toolbar()}
+  <div class="toolbar">
+    <div class="segmented" role="tablist" aria-label="Calidad">
+      <button role="tab" aria-selected={tab === 'all'} class:on={tab === 'all'} onclick={() => (tab = 'all')}>Todas</button>
+      <button role="tab" aria-selected={tab === 'lossless'} class:on={tab === 'lossless'} onclick={() => (tab = 'lossless')}>
+        Lossless <span class="mono">{counts.lossless}</span>
+      </button>
+      <button role="tab" aria-selected={tab === 'lossy'} class:on={tab === 'lossy'} onclick={() => (tab = 'lossy')}>
+        MP3 <span class="mono">{counts.lossy}</span>
+      </button>
+    </div>
+    {#each hosts as h (h)}
+      <button class="chip" class:on={hostFilter.has(h)} aria-pressed={hostFilter.has(h)} onclick={() => toggleHost(h)}>
+        {hostLabel[h]}
+      </button>
+    {/each}
+    <select bind:value={sort} aria-label="Ordenar resultados">
+      <option value="quality">Mejor calidad</option>
+      <option value="relevance">Relevancia</option>
+      <option value="size">Tamaño</option>
+    </select>
+  </div>
+{/snippet}
+
+{#snippet linkList(list: Group[])}
+  <div class="cols" aria-hidden="true">
+    <span>#</span><span></span><span>Disco y calidad</span><span>Fuente</span><span class="r">Tamaño</span><span></span>
+  </div>
+  <div class="list">
+    {#each list as g, i (g.lead.id)}
+      <ResultRow
+        result={g.lead}
+        mirrors={g.mirrors}
+        index={i + 1}
+        coverId={g.lead.album_match ? coverOf.get(g.lead.album_match) : null} />
+    {/each}
+  </div>
+{/snippet}
+
+{#snippet skeleton()}
+  <div class="list" aria-label="Cargando resultados">
+    {#each [0, 1, 2, 3, 4] as i (i)}
+      <div class="skeleton" style:--d="{i * 90}ms">
+        <span class="b sq"></span><span class="b w2"></span><span class="b w3"></span><span class="b w4"></span>
+      </div>
+    {/each}
+  </div>
+{/snippet}
+
 <div class="app">
   <Sidebar bind:view />
 
-  <main id="contenido" tabindex="-1">
+  <main id="contenido" tabindex="-1" bind:this={mainEl}>
     <a class="mobile-brand" href="/" aria-label="Domu, inicio"><Logo size={26} /> domu</a>
     <form class="search" onsubmit={run} role="search">
       <div class="field">
@@ -237,100 +296,82 @@
     {:else if view === 'help'}
       <HelpView />
     {:else if searchedFor}
-      <section class="artist">
-        <div class="artist-head">
-          <h1>{discography?.artist ?? searchedFor}</h1>
-          {#if discography?.disambiguation}<p class="dis">{discography.disambiguation}</p>{/if}
-          {#if status}
-            <p class="status" class:live={running}>
-              {status}
-              {#if connectionLost}
-                <button class="retry" onclick={() => searchFor(searchedFor)}><ArrowClockwise size={14} /> Reintentar</button>
+      {#if selectedAlbum}
+        <AlbumHeader
+          album={selectedAlbum}
+          artist={discography?.artist ?? searchedFor}
+          stats={stats.get(selectedAlbum.title)}
+          {best}
+          onback={() => openAlbum(null)} />
+        <section class="tracks">
+          <header><h2>Enlaces del disco</h2>{@render toolbar()}</header>
+          {#if groups.length}{@render linkList(groups)}{:else}<p class="empty">Ningún enlace con estos filtros.</p>{/if}
+        </section>
+      {:else}
+        <ArtistHero
+          name={discography?.artist ?? searchedFor}
+          disambiguation={discography?.disambiguation}
+          coverId={heroCover}
+          {albumsFound}
+          albumsTotal={discography?.albums.length ?? 0}
+          lossless={counts.lossless}
+          lossy={counts.lossy}
+          torrents={counts.torrents}
+          {progress}
+          {status}
+          {running}
+          {connectionLost}
+          onretry={() => searchFor(searchedFor)} />
+
+        {#each warnings as w}
+          <p class="notice"><Warning size={16} weight="bold" /><span>{w}</span></p>
+        {/each}
+
+        {#if hasDiscography}
+          <div class="modes" role="tablist" aria-label="Vista">
+            <button role="tab" aria-selected={mode === 'albums'} class:on={mode === 'albums'} onclick={() => (mode = 'albums')}>Discos</button>
+            <button role="tab" aria-selected={mode === 'all'} class:on={mode === 'all'} onclick={() => (mode = 'all')}>
+              Todos los enlaces <span class="mono">{counts.all}</span>
+            </button>
+          </div>
+        {/if}
+
+        {#if hasDiscography && mode === 'albums'}
+          <AlbumGrid albums={discography!.albums} {stats} onopen={openAlbum} />
+          {#if others.length}
+            <section class="tracks">
+              <header>
+                <h2>Discografías, recopilatorios y otros <span class="count mono">{others.length}</span></h2>
+              </header>
+              {@render linkList(others.slice(0, 8))}
+              {#if others.length > 8}
+                <button class="more" onclick={() => (mode = 'all')}>Ver los {counts.all} enlaces con filtros</button>
               {/if}
-            </p>
+            </section>
+          {:else if running && !results.length}
+            {@render skeleton()}
           {/if}
-        </div>
-        {#if progress}
-          <dl class="stats">
-            <div><dt>Páginas</dt><dd class="mono">{progress.pages_done}<span>/{progress.pages_total}</span></dd></div>
-            <div><dt>Comprobados</dt><dd class="mono">{progress.links_checked}<span>/{progress.links_found}</span></dd></div>
-            <div><dt>Disponibles</dt><dd class="mono ok">{progress.links_valid}</dd></div>
-            <div><dt>Caídos, ocultos</dt><dd class="mono">{progress.links_dead}</dd></div>
-          </dl>
-        {/if}
-      </section>
-      {#each warnings as w}
-        <p class="notice"><Warning size={16} weight="bold" /><span>{w}</span></p>
-      {/each}
-
-      {#if discography && discography.albums.length}
-        <DiscographyPanel {discography} {results} bind:selected={albumFilter} />
-      {/if}
-
-      <section class="tracks">
-        <header>
-          <h2>
-            Enlaces disponibles
-            {#if albumFilter}<button class="filter-tag" onclick={() => (albumFilter = null)}>{albumFilter} <span aria-hidden="true">×</span></button>{/if}
-          </h2>
-          <div class="toolbar">
-            <div class="segmented" role="tablist" aria-label="Calidad">
-              <button role="tab" aria-selected={tab === 'all'} class:on={tab === 'all'} onclick={() => (tab = 'all')}>
-                Todas <span class="mono">{counts.all}</span>
-              </button>
-              <button role="tab" aria-selected={tab === 'lossless'} class:on={tab === 'lossless'} onclick={() => (tab = 'lossless')}>
-                Lossless <span class="mono">{counts.lossless}</span>
-              </button>
-              <button role="tab" aria-selected={tab === 'lossy'} class:on={tab === 'lossy'} onclick={() => (tab = 'lossy')}>
-                MP3 <span class="mono">{counts.lossy}</span>
-              </button>
-            </div>
-            {#each hosts as h (h)}
-              <button class="chip" class:on={hostFilter.has(h)} aria-pressed={hostFilter.has(h)} onclick={() => toggleHost(h)}>
-                {hostLabel[h]}
-              </button>
-            {/each}
-            <select bind:value={sort} aria-label="Ordenar resultados">
-              <option value="quality">Mejor calidad</option>
-              <option value="relevance">Relevancia</option>
-              <option value="size">Tamaño</option>
-            </select>
-          </div>
-        </header>
-
-        {#if visible.length}
-          <div class="cols" aria-hidden="true">
-            <span>#</span><span></span><span>Disco y calidad</span><span>Fuente</span><span class="r">Tamaño</span><span></span>
-          </div>
-          <div class="list">
-            {#each groups as g, i (g.lead.id)}
-              <ResultRow
-                result={g.lead}
-                mirrors={g.mirrors}
-                index={i + 1}
-                coverId={g.lead.album_match ? coverOf.get(g.lead.album_match) : null} />
-            {/each}
-          </div>
-        {:else if running}
-          <div class="list">
-            {#each [0, 1, 2, 3, 4] as i (i)}
-              <div class="skeleton" style:--d="{i * 90}ms">
-                <span class="b sq"></span><span class="b w2"></span><span class="b w3"></span><span class="b w4"></span>
-              </div>
-            {/each}
-          </div>
         {:else}
-          <div class="empty">
-            {#if results.length}
-              <p class="big">Ningún resultado con estos filtros.</p>
-              <p>Cambia la calidad, la fuente o el disco seleccionado.</p>
+          <section class="tracks">
+            <header><h2>Enlaces disponibles</h2>{@render toolbar()}</header>
+            {#if groups.length}
+              {@render linkList(groups)}
+            {:else if running}
+              {@render skeleton()}
             {:else}
-              <p class="big">No hay enlaces disponibles para «{searchedFor}».</p>
-              <p>Prueba otra grafía del nombre, activa la búsqueda profunda o comprueba un enlace concreto.</p>
+              <div class="empty">
+                {#if results.length}
+                  <p class="big">Ningún resultado con estos filtros.</p>
+                  <p>Cambia la calidad o la fuente.</p>
+                {:else}
+                  <p class="big">No hay enlaces disponibles para «{searchedFor}».</p>
+                  <p>Prueba otra grafía del nombre, activa la búsqueda profunda o comprueba un enlace concreto.</p>
+                {/if}
+              </div>
             {/if}
-          </div>
+          </section>
         {/if}
-      </section>
+      {/if}
     {:else}
       <section class="intro">
         <h1>Encuentra tu próximo disco.</h1>
@@ -341,6 +382,21 @@
           {/each}
         </div>
       </section>
+
+      {#if recents.items.length}
+        <section class="recent-grid">
+          <h2>Vuelve a escuchar</h2>
+          <div class="rgrid">
+            {#each recents.items as r (r.q)}
+              <button class="rcard" onclick={() => searchFor(r.q)}>
+                <span class="rart"><Cover id={r.cover} /></span>
+                <span class="rname">{r.q}</span>
+                <span class="rsub">Artista</span>
+              </button>
+            {/each}
+          </div>
+        </section>
+      {/if}
     {/if}
   </main>
 
@@ -350,11 +406,13 @@
       <h2><ClockCounterClockwise size={15} /> Búsquedas recientes</h2>
       {#if recents.items.length}
         <ul>
-          {#each recents.items as name (name)}
+          {#each recents.items as r (r.q)}
             <li>
-              <button onclick={() => searchFor(name)}>
-                <span class="avatar" aria-hidden="true">{name.trim().charAt(0).toUpperCase()}</span>
-                <span class="rname">{name}</span>
+              <button onclick={() => searchFor(r.q)}>
+                <span class="avatar" aria-hidden="true">
+                  {#if r.cover}<Cover id={r.cover} />{:else}{r.q.trim().charAt(0).toUpperCase()}{/if}
+                </span>
+                <span class="rname">{r.q}</span>
               </button>
             </li>
           {/each}
@@ -403,7 +461,6 @@
   .skip:focus { top: 12px; }
   main:focus { outline: none; }
   .mobile-brand { display: none; align-items: center; gap: 8px; margin-bottom: 14px; font-weight: 700; font-size: 18px; letter-spacing: -0.04em; text-decoration: none; }
-  .retry { display: inline-flex; align-items: center; gap: 4px; margin-left: 10px; padding: 2px 8px; border: none; border-radius: 6px; background: var(--accent-soft); color: var(--accent); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
   .search .btn { height: 38px; padding: 0 18px; }
 
   .switch { position: relative; display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); cursor: pointer; user-select: none; white-space: nowrap; }
@@ -418,34 +475,20 @@
   .progress { height: 2px; margin-top: 14px; border-radius: 99px; background: var(--surface-2); overflow: hidden; }
   .progress span { display: block; height: 100%; background: var(--accent); transition: width 0.5s var(--ease); }
 
-  .artist {
-    margin: 22px 0 24px;
-    padding: 26px 28px;
-    border-radius: var(--r-md);
-    border: 1px solid var(--border);
-    background:
-      radial-gradient(120% 140% at 100% 0%, var(--accent-soft), transparent 55%),
-      var(--surface);
-  }
-  .artist-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 16px; }
-  .artist h1 { margin: 0; font-size: 32px; font-weight: 700; letter-spacing: -0.03em; line-height: 1.1; text-transform: capitalize; }
-  .dis { margin: 0; font-size: 13px; color: var(--text-2); }
-  .status { flex-basis: 100%; margin: 4px 0 0; font-size: 13px; color: var(--text-3); }
-  .status.live::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 8px; border-radius: 50%; background: var(--accent); vertical-align: middle; animation: pulse 1.4s ease-in-out infinite; }
-  @keyframes pulse { 50% { opacity: 0.25; } }
-  .stats { display: grid; grid-template-columns: repeat(4, max-content); gap: 8px 40px; margin: 20px 0 0; }
-  .stats div { display: flex; flex-direction: column; gap: 2px; }
-  dt { font-size: 12px; color: var(--text-3); }
-  dd { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -0.01em; }
-  dd span { color: var(--text-3); font-size: 13px; font-weight: 400; }
-  dd.ok { color: var(--accent); }
-
-  .notice { display: flex; gap: 10px; align-items: flex-start; margin: -8px 0 20px; padding: 10px 12px; border-radius: var(--r-sm); background: var(--warn-soft); color: var(--warn); font-size: 13px; }
+  .notice { display: flex; gap: 10px; align-items: flex-start; margin: -12px 0 20px; padding: 10px 12px; border-radius: var(--r-sm); background: var(--warn-soft); color: var(--warn); font-size: 13px; }
   .notice :global(svg) { flex: none; margin-top: 1px; }
 
-  .tracks header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 10px; }
-  .tracks h2 { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 18px; font-weight: 650; letter-spacing: -0.01em; }
-  .filter-tag { display: inline-flex; gap: 6px; align-items: center; height: 26px; padding: 0 10px; border: none; border-radius: 99px; background: var(--accent-soft); color: var(--accent); font: inherit; font-size: 12.5px; font-weight: 550; cursor: pointer; }
+  .modes { display: inline-flex; gap: 4px; margin-bottom: 22px; padding: 3px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); }
+  .modes button { border: none; background: none; font: inherit; font-size: 13px; font-weight: 550; color: var(--text-2); padding: 6px 16px; border-radius: 999px; cursor: pointer; }
+  .modes button span { margin-left: 4px; font-size: 11.5px; opacity: 0.75; }
+  .modes button.on { background: var(--text); color: var(--bg); }
+
+  .tracks { margin-bottom: 24px; }
+  .tracks header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
+  .tracks h2 { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
+  .count { font-size: 13px; font-weight: 500; color: var(--text-3); }
+  .more { margin-top: 12px; padding: 0; border: none; background: none; font: inherit; font-size: 13px; font-weight: 600; color: var(--accent); cursor: pointer; }
+  .more:hover { text-decoration: underline; text-underline-offset: 3px; }
   .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .segmented { display: inline-flex; padding: 2px; gap: 2px; border-radius: var(--r-sm); background: var(--surface-2); border: 1px solid var(--border); margin-right: 4px; }
   .segmented button { border: none; background: none; font: inherit; font-size: 12.5px; font-weight: 500; color: var(--text-2); padding: 4px 11px; border-radius: 6px; cursor: pointer; }
@@ -485,16 +528,26 @@
 
   .intro {
     margin-top: 28px;
-    padding: 56px 40px;
+    padding: 64px 44px;
     border-radius: var(--r-md);
     border: 1px solid var(--border);
     background:
-      radial-gradient(90% 120% at 0% 0%, var(--accent-soft), transparent 60%),
+      radial-gradient(80% 140% at 0% 0%, var(--accent-soft), transparent 60%),
+      radial-gradient(60% 100% at 100% 100%, var(--accent-soft), transparent 60%),
       var(--surface);
   }
-  .intro h1 { margin: 0; font-size: 36px; line-height: 1.1; letter-spacing: -0.03em; font-weight: 700; }
-  .intro p { margin: 12px 0 0; font-size: 15.5px; line-height: 1.6; color: var(--text-2); max-width: 52ch; }
-  .examples { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 26px; }
+  .intro h1 { margin: 0; font-size: clamp(32px, 4.4vw, 52px); line-height: 1.05; letter-spacing: -0.045em; font-weight: 750; }
+  .intro p { margin: 14px 0 0; font-size: 16px; line-height: 1.6; color: var(--text-2); max-width: 50ch; }
+  .examples { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 28px; }
+
+  .recent-grid { margin-top: 36px; }
+  .recent-grid h2 { margin: 0 0 16px; font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
+  .rgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 18px; }
+  .rcard { display: flex; flex-direction: column; gap: 3px; padding: 10px; margin: -10px; border: none; border-radius: var(--r-md); background: none; font: inherit; color: var(--text); text-align: left; cursor: pointer; }
+  .rcard:hover { background: var(--surface); }
+  .rart { display: block; aspect-ratio: 1; border-radius: 50%; overflow: hidden; margin-bottom: 10px; box-shadow: 0 8px 24px rgb(0 0 0 / 0.25); }
+  .rcard .rname { font-size: 14px; font-weight: 600; text-transform: capitalize; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rsub { font-size: 12.5px; color: var(--text-3); }
 
   .page { padding-top: 24px; max-width: 900px; }
   .page.narrow { max-width: 520px; }
@@ -506,7 +559,7 @@
   .recents ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
   .recents button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 6px; border: none; border-radius: var(--r-sm); background: none; font: inherit; color: var(--text); text-align: left; cursor: pointer; }
   .recents button:hover { background: var(--surface-2); }
-  .avatar { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-weight: 650; font-size: 13px; }
+  .avatar { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 50%; overflow: hidden; background: var(--accent-soft); color: var(--accent); font-weight: 650; font-size: 13px; }
   .rname { font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-transform: capitalize; }
   .muted { margin: 0; font-size: 12.5px; color: var(--text-3); }
 
@@ -516,7 +569,6 @@
   }
   @media (max-width: 900px) {
     .cols { display: none; }
-    .stats { grid-template-columns: repeat(2, max-content); }
   }
   @media (max-width: 760px) {
     .app { grid-template-columns: minmax(0, 1fr); }
@@ -527,9 +579,7 @@
     .search { flex-wrap: wrap; }
     .field { flex-basis: 100%; max-width: none; }
     .search .btn { flex: 1; }
-    .artist { padding: 20px; }
-    .artist h1 { font-size: 26px; }
-    .intro { padding: 32px 22px; }
-    .intro h1 { font-size: 28px; }
+    .intro { padding: 36px 22px; }
+    .rgrid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
   }
 </style>
