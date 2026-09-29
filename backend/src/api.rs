@@ -79,9 +79,11 @@ pub fn router(state: AppState, static_dir: Option<PathBuf>, policy: HostPolicy) 
         .route("/api/check", post(check))
         .route("/api/probe", post(probe))
         .route("/api/downloads", get(list_downloads).post(start_download))
+        .route("/api/downloads/clear", post(clear_downloads))
         .route("/api/downloads/{id}", delete(remove_download))
         .route("/api/downloads/{id}/open", post(open_download_folder))
         .route("/api/settings", get(get_settings).put(put_settings))
+        .route("/api/settings/open-dir", post(open_download_dir))
         .route("/api/fs", get(list_dirs))
         .route("/api/fs/mkdir", post(make_dir))
         .with_state(state);
@@ -120,6 +122,8 @@ struct LinkBody {
     name: Option<String>,
     /// Destination folder for this download; the default one when absent.
     dest: Option<String>,
+    /// Album art id shown next to the download.
+    cover: Option<String>,
 }
 
 /// Verifies a single pasted link.
@@ -173,7 +177,7 @@ async fn start_download(State(st): State<AppState>, Json(b): Json<LinkBody>) -> 
     if let Err(e) = st.searcher.check_cached(&link).await {
         return bad_request(&format!("el enlace no está disponible: {e}"));
     }
-    match st.downloads.start(link, b.name, b.dest.map(PathBuf::from)) {
+    match st.downloads.start(link, b.name, b.dest.map(PathBuf::from), b.cover) {
         Ok(job) => Json(job).into_response(),
         Err(e) => bad_request(&format!("{e:#}")),
     }
@@ -232,6 +236,19 @@ async fn make_dir(Json(b): Json<MkdirBody>) -> Response {
     let result = tokio::task::spawn_blocking(move || fsbrowse::mkdir(std::path::Path::new(&b.parent), &b.name)).await;
     match result.unwrap_or_else(|e| Err(e.into())) {
         Ok(path) => Json(json!({ "path": path })).into_response(),
+        Err(e) => bad_request(&format!("{e:#}")),
+    }
+}
+
+async fn clear_downloads(State(st): State<AppState>) -> impl IntoResponse {
+    let dl = st.downloads.clone();
+    let removed = tokio::task::spawn_blocking(move || dl.clear_finished()).await.unwrap_or(0);
+    Json(json!({ "removed": removed }))
+}
+
+async fn open_download_dir(State(st): State<AppState>) -> Response {
+    match st.downloads.open_dir() {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => bad_request(&format!("{e:#}")),
     }
 }

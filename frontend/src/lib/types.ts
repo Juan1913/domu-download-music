@@ -86,6 +86,9 @@ export interface Job {
   dest: string
   error: string | null
   created_at: number
+  finished_at: number | null
+  /** Album art (MusicBrainz release-group id), when known. */
+  cover: string | null
 }
 
 export interface CheckResponse {

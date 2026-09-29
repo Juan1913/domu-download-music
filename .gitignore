@@ -1,6 +1,7 @@
 backend/target/
 backend/descargas/
 backend/data/settings.json
+backend/data/downloads.json
 frontend/node_modules/
 frontend/dist/
 .env

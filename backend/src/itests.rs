@@ -182,11 +182,46 @@ async fn mega_file_verifies_decrypts_name_and_downloads_intact() {
         tmp.path().to_path_buf(),
         tmp.path().join("settings.json"),
     ));
-    let job = manager.start(link, Some("Álbum".into()), Some(dest.clone())).unwrap();
+    let job = manager.start(link, Some("Álbum".into()), Some(dest.clone()), Some("cover-id".into())).unwrap();
     let done = wait_for_job(&manager, &job.id).await;
     assert_eq!(done.status, Status::Done, "{:?}", done.error);
     let written = std::fs::read(dest.join("Álbum (1982).mp3")).unwrap();
     assert!(written == fx.plain, "downloaded file differs from the original");
+
+    // The history survives a restart: a new manager on the same data folder
+    // sees the finished job, cover included.
+    let reopened = Manager::new(
+        http.clone(),
+        Arc::new(TorrentClient::new(tmp.path().to_path_buf())),
+        tmp.path().to_path_buf(),
+        tmp.path().join("settings.json"),
+    );
+    let restored = reopened.list().into_iter().find(|j| j.id == job.id).expect("job persisted");
+    assert_eq!((restored.status, restored.cover.as_deref()), (Status::Done, Some("cover-id")));
+    assert!(restored.finished_at.is_some());
+    assert_eq!(reopened.clear_finished(), 1);
+    assert!(reopened.list().is_empty());
+}
+
+#[tokio::test]
+async fn running_jobs_come_back_as_interrupted_after_a_restart() {
+    let tmp = tempfile::tempdir().unwrap();
+    let job = json!([{
+        "id": "j1", "url": "https://mega.nz/file/AbCdEfGh#x", "name": "Disco", "status": "running",
+        "bytes_total": 100, "bytes_done": 40, "files_total": 1, "files_done": 0, "current_file": "",
+        "path": "", "dest": tmp.path(), "error": null, "created_at": 1
+    }]);
+    std::fs::write(tmp.path().join("downloads.json"), job.to_string()).unwrap();
+    let (_server, http) = mock().await;
+    let manager = Manager::new(
+        http,
+        Arc::new(TorrentClient::new(tmp.path().to_path_buf())),
+        tmp.path().to_path_buf(),
+        tmp.path().join("settings.json"),
+    );
+    let j = manager.list().pop().unwrap();
+    assert_eq!(j.status, Status::Error);
+    assert!(j.error.unwrap().contains("Interrumpida"));
 }
 
 #[tokio::test]

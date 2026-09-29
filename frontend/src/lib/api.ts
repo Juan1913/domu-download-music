@@ -47,9 +47,25 @@ export async function probeQuality(url: string): Promise<ProbeResult> {
 const post = (url: string, body: unknown, method = 'POST') =>
   fetch(url, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
 
-/** `dest` overrides the default download folder for this job. */
-export async function startDownload(url: string, name?: string, dest?: string): Promise<Job> {
-  return json(await post('/api/downloads', { url, name, dest }))
+export interface StartOptions {
+  name?: string
+  /** Overrides the default download folder for this job. */
+  dest?: string
+  /** Album art id to show next to the download. */
+  cover?: string | null
+}
+
+export async function startDownload(url: string, opts: StartOptions = {}): Promise<Job> {
+  return json(await post('/api/downloads', { url, ...opts }))
+}
+
+export async function clearFinished(): Promise<{ removed: number }> {
+  return json(await fetch('/api/downloads/clear', { method: 'POST' }))
+}
+
+export async function openDownloadDir(): Promise<void> {
+  const resp = await fetch('/api/settings/open-dir', { method: 'POST' })
+  if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).error ?? 'No se pudo abrir la carpeta')
 }
 
 export async function openFolder(id: string): Promise<void> {

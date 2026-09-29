@@ -33,7 +33,7 @@
 
   async function downloadTo() {
     const dest = await picker.choose(downloads.dir, `Descargar «${title}» en…`)
-    if (dest) downloads.start(result.url, title, dest)
+    if (dest) downloads.start(result.url, { name: title, dest, cover: coverId })
   }
 
   async function probe() {
@@ -114,7 +114,7 @@
   </div>
 
   <div class="actions">
-    <button class="btn soft" disabled={busy} onclick={() => downloads.start(result.url, title)}>
+    <button class="btn soft" disabled={busy} onclick={() => downloads.start(result.url, { name: title, cover: coverId })}>
       <DownloadSimple size={15} weight="bold" />
       {busy ? 'En cola' : 'Descargar'}
     </button>
@@ -149,7 +149,7 @@
           <span class="meta">
             {#if m.host === 'torrent'}{m.seeders} semillas{:else if m.page_url}{domain(m.page_url)}{/if}
           </span>
-          <button class="btn soft sm" disabled={downloads.busyUrls.has(m.url)} onclick={() => downloads.start(m.url, title)}>
+          <button class="btn soft sm" disabled={downloads.busyUrls.has(m.url)} onclick={() => downloads.start(m.url, { name: title, cover: coverId })}>
             <DownloadSimple size={14} weight="bold" /> Descargar
           </button>
           <a class="btn icon quiet sm" href={m.url} target="_blank" rel="noreferrer noopener" aria-label="Abrir enlace">

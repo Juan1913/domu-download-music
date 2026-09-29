@@ -12,6 +12,7 @@
   import Cover from './lib/Cover.svelte'
   import { downloads } from './lib/downloads.svelte'
   import DownloadsPanel from './lib/DownloadsPanel.svelte'
+  import DownloadsView from './lib/DownloadsView.svelte'
   import { hostLabel } from './lib/format'
   import FolderPicker from './lib/FolderPicker.svelte'
   import HelpView from './lib/HelpView.svelte'
@@ -288,7 +289,11 @@
     {/if}
 
     {#if view === 'downloads'}
-      <div class="page"><h1 class="page-title">Descargas</h1><DownloadsPanel /></div>
+      <DownloadsView
+        onsearch={() => {
+          view = 'search'
+          searchInput?.focus()
+        }} />
     {:else if view === 'check'}
       <div class="page narrow"><h1 class="page-title">Comprobar un enlace</h1><CheckLink /></div>
     {:else if view === 'settings'}
@@ -401,7 +406,9 @@
   </main>
 
   <aside class="right">
-    <DownloadsPanel limit={4} onmore={() => (view = 'downloads')} />
+    {#if view !== 'downloads'}
+      <DownloadsPanel limit={4} onmore={() => (view = 'downloads')} />
+    {/if}
     <section class="surface recents">
       <h2><ClockCounterClockwise size={15} /> Búsquedas recientes</h2>
       {#if recents.items.length}

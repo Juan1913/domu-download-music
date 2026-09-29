@@ -34,7 +34,7 @@
       {/if}
       {#if best}
         <div class="cta">
-          <button class="btn primary big" disabled={downloads.busyUrls.has(best.url)} onclick={() => downloads.start(best.url, album.title)}>
+          <button class="btn primary big" disabled={downloads.busyUrls.has(best.url)} onclick={() => downloads.start(best.url, { name: album.title, cover: album.id })}>
             <DownloadSimple size={18} weight="bold" />
             Descargar la mejor versión
           </button>

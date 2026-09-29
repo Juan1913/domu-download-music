@@ -6,6 +6,7 @@
   import Warning from 'phosphor-svelte/lib/WarningIcon'
   import X from 'phosphor-svelte/lib/XIcon'
   import ConfirmButton from './ConfirmButton.svelte'
+  import Cover from './Cover.svelte'
   import { downloads, shortPath } from './downloads.svelte'
   import { bytes } from './format'
   import { picker } from './picker.svelte'
@@ -60,8 +61,9 @@
       {#each jobs as job (job.id)}
         <li class={job.status}>
           <div class="line">
-            <span class="icon">
-              {#if job.status === 'done'}<Check size={14} weight="bold" />
+            <span class="icon" class:art={!!job.cover}>
+              {#if job.cover}<Cover id={job.cover} />
+              {:else if job.status === 'done'}<Check size={14} weight="bold" />
               {:else if job.status === 'error' || job.status === 'cancelled'}<Warning size={14} weight="bold" />
               {:else}<DownloadSimple size={14} weight="bold" />{/if}
             </span>
@@ -114,6 +116,7 @@
   li { min-width: 0; }
   .line { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; gap: 6px; }
   .icon { display: flex; color: var(--text-3); }
+  .icon.art { width: 20px; height: 20px; border-radius: 4px; overflow: hidden; }
   .done .icon { color: var(--accent); }
   .error .icon, .cancelled .icon { color: var(--danger); }
   strong { font-size: 13px; font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

@@ -45,7 +45,7 @@
         <strong title={res.info.name}>{res.info.name}</strong>
         <span class="mono">{bytes(res.info.size)} · {qualityLabel(res.quality)}</span>
         {#if res.quality.source !== 'none'}<span class="hint">Calidad {qualitySource(res.quality)}</span>{/if}
-        <button class="btn primary" onclick={() => downloads.start(res!.url, res!.info!.name)}>
+        <button class="btn primary" onclick={() => downloads.start(res!.url, { name: res!.info!.name })}>
           <DownloadSimple size={15} weight="bold" />
           Descargar
         </button>

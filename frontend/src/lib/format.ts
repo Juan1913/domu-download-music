@@ -75,3 +75,26 @@ export function domain(url: string): string {
     return url
   }
 }
+
+export function speed(bps: number): string {
+  return `${bytes(bps)}/s`
+}
+
+/** "3 min", "45 s", "1 h 12 min". */
+export function duration(seconds: number): string {
+  const s = Math.round(seconds)
+  if (s < 60) return `${s} s`
+  const m = Math.round(s / 60)
+  if (m < 60) return `${m} min`
+  return `${Math.floor(m / 60)} h ${m % 60} min`
+}
+
+/** "hace 5 min", "ayer", "12 sept". From a unix timestamp in seconds. */
+export function ago(unix: number): string {
+  const diff = Date.now() / 1000 - unix
+  if (diff < 60) return 'ahora mismo'
+  if (diff < 3600) return `hace ${Math.floor(diff / 60)} min`
+  if (diff < 86400) return `hace ${Math.floor(diff / 3600)} h`
+  if (diff < 172800) return 'ayer'
+  return new Date(unix * 1000).toLocaleDateString('es', { day: 'numeric', month: 'short' })
+}

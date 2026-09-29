@@ -5,6 +5,7 @@
   import { downloads } from './downloads.svelte'
   import { bytes } from './format'
   import ConfirmButton from './ConfirmButton.svelte'
+  import Cover from './Cover.svelte'
 
   let { onopen }: { onopen: () => void } = $props()
 
@@ -18,7 +19,9 @@
 {#if current}
   <div class="nowbar" role="status" aria-live="polite">
     <div class="who">
-      <span class="icon"><DownloadSimple size={18} weight="bold" /></span>
+      <span class="icon">
+        {#if current.cover}<Cover id={current.cover} />{:else}<DownloadSimple size={18} weight="bold" />{/if}
+      </span>
       <span class="text">
         <strong title={current.name}>{current.name}</strong>
         <span>
@@ -61,7 +64,7 @@
     border-top: 1px solid var(--border);
   }
   .who { display: flex; align-items: center; gap: 12px; min-width: 0; }
-  .icon { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: var(--r-sm); background: var(--accent-soft); color: var(--accent); }
+  .icon { flex: none; display: grid; place-items: center; width: 44px; height: 44px; overflow: hidden; border-radius: var(--r-sm); background: var(--accent-soft); color: var(--accent); }
   .text { display: flex; flex-direction: column; min-width: 0; font-size: 12px; color: var(--text-3); }
   .text strong { font-size: 13.5px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .text .mono { margin-left: 6px; }

@@ -1,4 +1,8 @@
 //! Background download queue with progress reporting and cancellation.
+//!
+//! The job list is saved to `downloads.json` next to the settings file, so the
+//! history survives restarts; jobs cut short by a shutdown come back marked as
+//! interrupted, ready to retry.
 
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
@@ -8,7 +12,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use futures::StreamExt;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::Semaphore;
 
@@ -19,7 +23,7 @@ use crate::models::Host;
 use crate::torrent_client::TorrentClient;
 use crate::util::sanitize_filename;
 
-#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Status {
     Queued,
@@ -29,7 +33,7 @@ pub enum Status {
     Cancelled,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Job {
     pub id: String,
     pub url: String,
@@ -45,8 +49,22 @@ pub struct Job {
     pub dest: String,
     pub error: Option<String>,
     pub created_at: u64,
+    /// When it stopped (done, failed or cancelled).
+    #[serde(default)]
+    pub finished_at: Option<u64>,
+    /// MusicBrainz release-group id, so the UI can show the album art.
+    #[serde(default)]
+    pub cover: Option<String>,
     #[serde(skip)]
     cancel: Arc<AtomicBool>,
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+fn is_active(s: Status) -> bool {
+    matches!(s, Status::Queued | Status::Running)
 }
 
 pub struct Manager {
@@ -54,6 +72,7 @@ pub struct Manager {
     torrents: Arc<TorrentClient>,
     dir: Mutex<PathBuf>,
     settings_path: PathBuf,
+    history_path: PathBuf,
     jobs: Mutex<HashMap<String, Job>>,
     slots: Arc<Semaphore>,
 }
@@ -66,14 +85,53 @@ impl Manager {
             .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
             .and_then(|v| v["download_dir"].as_str().map(PathBuf::from))
             .filter(|p| p.is_dir() && !inside_app(p));
+        let history_path = settings_path.with_file_name("downloads.json");
+        let jobs = load_history(&history_path);
         Self {
             client,
             torrents,
             dir: Mutex::new(saved.unwrap_or(default_dir)),
             settings_path,
-            jobs: Mutex::new(HashMap::new()),
+            history_path,
+            jobs: Mutex::new(jobs),
             slots: Arc::new(Semaphore::new(2)),
         }
+    }
+
+    /// Writes the job list atomically (temp file + rename).
+    fn save_history(&self) {
+        let jobs = self.list();
+        let write = || -> Result<()> {
+            if let Some(parent) = self.history_path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let tmp = self.history_path.with_extension("json.tmp");
+            std::fs::write(&tmp, serde_json::to_vec_pretty(&jobs)?)?;
+            std::fs::rename(&tmp, &self.history_path)?;
+            Ok(())
+        };
+        if let Err(e) = write() {
+            tracing::warn!("no se pudo guardar el historial de descargas: {e:#}");
+        }
+    }
+
+    /// Forgets every finished job (done, failed or cancelled).
+    pub fn clear_finished(&self) -> usize {
+        let removed = {
+            let mut jobs = self.jobs.lock().unwrap();
+            let before = jobs.len();
+            jobs.retain(|_, j| is_active(j.status));
+            before - jobs.len()
+        };
+        self.save_history();
+        removed
+    }
+
+    /// Opens the default download folder in the desktop file manager.
+    pub fn open_dir(&self) -> Result<()> {
+        let dir = self.dir();
+        std::fs::create_dir_all(&dir)?;
+        open_in_file_manager(&dir)
     }
 
     pub fn dir(&self) -> PathBuf {
@@ -110,18 +168,30 @@ impl Manager {
 
     /// Cancels a running job, or forgets a finished one.
     pub fn remove(&self, id: &str) -> bool {
-        let mut jobs = self.jobs.lock().unwrap();
-        match jobs.get(id).map(|j| j.status) {
-            Some(Status::Queued | Status::Running) => {
-                jobs[id].cancel.store(true, Ordering::Relaxed);
-                true
+        let forgot = {
+            let mut jobs = self.jobs.lock().unwrap();
+            match jobs.get(id).map(|j| j.status) {
+                Some(Status::Queued | Status::Running) => {
+                    jobs[id].cancel.store(true, Ordering::Relaxed);
+                    return true;
+                }
+                Some(_) => jobs.remove(id).is_some(),
+                None => false,
             }
-            Some(_) => jobs.remove(id).is_some(),
-            None => false,
+        };
+        if forgot {
+            self.save_history();
         }
+        forgot
     }
 
-    pub fn start(self: &Arc<Self>, link: ParsedLink, name_hint: Option<String>, dest: Option<PathBuf>) -> Result<Job> {
+    pub fn start(
+        self: &Arc<Self>,
+        link: ParsedLink,
+        name_hint: Option<String>,
+        dest: Option<PathBuf>,
+        cover: Option<String>,
+    ) -> Result<Job> {
         let dest = match dest {
             Some(d) => writable_dir(&d)?,
             None => self.dir(),
@@ -139,10 +209,13 @@ impl Manager {
             path: String::new(),
             dest: dest.display().to_string(),
             error: None,
-            created_at: SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
+            created_at: now(),
+            finished_at: None,
+            cover: cover.filter(|c| !c.trim().is_empty()),
             cancel: Arc::new(AtomicBool::new(false)),
         };
         self.jobs.lock().unwrap().insert(job.id.clone(), job.clone());
+        self.save_history();
 
         let (me, id) = (self.clone(), job.id.clone());
         tokio::spawn(async move {
@@ -155,14 +228,18 @@ impl Manager {
                 me.update(&id, |j| j.status = Status::Running);
                 me.run(&id, &link).await
             };
-            me.update(&id, |j| match result {
-                Ok(()) => j.status = Status::Done,
-                Err(_) if j.cancel.load(Ordering::Relaxed) => j.status = Status::Cancelled,
-                Err(e) => {
-                    j.status = Status::Error;
-                    j.error = Some(format!("{e:#}"));
+            me.update(&id, |j| {
+                j.finished_at = Some(now());
+                match result {
+                    Ok(()) => j.status = Status::Done,
+                    Err(_) if j.cancel.load(Ordering::Relaxed) => j.status = Status::Cancelled,
+                    Err(e) => {
+                        j.status = Status::Error;
+                        j.error = Some(format!("{e:#}"));
+                    }
                 }
             });
+            me.save_history();
         });
         Ok(job)
     }
@@ -305,6 +382,26 @@ impl Manager {
         tokio::fs::rename(&part, dest).await?;
         Ok(())
     }
+}
+
+/// Loads the saved job list. Jobs that were still running when the app
+/// stopped are marked as interrupted so they can be retried.
+fn load_history(path: &Path) -> HashMap<String, Job> {
+    let Ok(text) = std::fs::read_to_string(path) else { return HashMap::new() };
+    let jobs: Vec<Job> = serde_json::from_str(&text).unwrap_or_else(|e| {
+        tracing::warn!("historial de descargas ilegible ({e}); se empieza vacío");
+        vec![]
+    });
+    jobs.into_iter()
+        .map(|mut j| {
+            if is_active(j.status) {
+                j.status = Status::Error;
+                j.error = Some("Interrumpida al cerrar Domu".into());
+                j.finished_at = Some(now());
+            }
+            (j.id.clone(), j)
+        })
+        .collect()
 }
 
 /// The project folder (the backend runs from `<project>/backend`).

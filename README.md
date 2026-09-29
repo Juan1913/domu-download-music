@@ -66,7 +66,7 @@ caliente en http://localhost:5173.
 | `HOST`          | `127.0.0.1`            | Interfaz de escucha |
 | `ALLOWED_HOSTS` | -                      | Nombres extra aceptados en la cabecera `Host`, separados por comas |
 | `PORT`          | `8787`                 | Puerto HTTP |
-| `DATA_DIR`      | `data`                 | Lista de blogs aprendidos y `settings.json` |
+| `DATA_DIR`      | `data`                 | Blogs aprendidos, `settings.json` y el historial de descargas (`downloads.json`) |
 | `STATIC_DIR`    | `../frontend/dist`     | Web compilada que sirve el backend |
 
 ## Seguridad
@@ -106,9 +106,11 @@ GitHub Actions ejecuta todo lo anterior en cada push y pull request
 | POST    | `/api/check`                | `{url}` → valida un enlace y devuelve metadatos y calidad |
 | POST    | `/api/probe`                | `{url}` → calidad exacta (primer tema de un RAR) o lista de archivos de un torrent |
 | GET     | `/api/downloads`            | Cola de descargas con su progreso |
-| POST    | `/api/downloads`            | `{url, name?, dest?}` → encola una descarga si el enlace es válido |
+| POST    | `/api/downloads`            | `{url, name?, dest?, cover?}` → encola una descarga si el enlace es válido |
+| POST    | `/api/downloads/clear`      | Quita de la lista las descargas terminadas (los archivos se quedan) |
 | DELETE  | `/api/downloads/{id}`       | Cancela una descarga activa o la quita de la lista |
 | POST    | `/api/downloads/{id}/open`  | Abre su carpeta en el gestor de archivos |
 | GET/PUT | `/api/settings`             | Carpeta de descargas por defecto |
+| POST    | `/api/settings/open-dir`    | Abre la carpeta de descargas en el gestor de archivos |
 | GET     | `/api/fs?path=`             | Subcarpetas de una ruta (selector de carpetas) |
 | POST    | `/api/fs/mkdir`             | `{parent, name}` → crea una carpeta |
