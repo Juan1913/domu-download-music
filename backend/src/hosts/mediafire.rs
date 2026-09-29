@@ -10,7 +10,8 @@ use base64::engine::general_purpose::STANDARD;
 use regex::Regex;
 use serde_json::Value;
 
-const API: &str = "https://www.mediafire.com/api/1.5";
+use crate::http::Http;
+
 const MAX_FOLDER_FILES: usize = 500;
 
 static DIRECT: LazyLock<Regex> =
@@ -24,9 +25,9 @@ pub struct FolderFile {
     pub size: u64,
 }
 
-async fn api(client: &reqwest::Client, path: &str, params: &[(&str, &str)]) -> Result<Value> {
+async fn api(client: &Http, path: &str, params: &[(&str, &str)]) -> Result<Value> {
     let mut v: Value = client
-        .get(format!("{API}/{path}"))
+        .get(format!("{}/{path}", client.ep.mediafire_api))
         .query(params)
         .query(&[("response_format", "json")])
         .send()
@@ -45,8 +46,8 @@ fn num(v: &Value) -> u64 {
 }
 
 /// Loads the download page and extracts the direct link, failing if the file is blocked.
-pub async fn direct_link(client: &reqwest::Client, quickkey: &str) -> Result<String> {
-    let resp = client.get(format!("https://www.mediafire.com/file/{quickkey}/file")).send().await?;
+pub async fn direct_link(client: &Http, quickkey: &str) -> Result<String> {
+    let resp = client.get(format!("{}/file/{quickkey}/file", client.ep.mediafire_web)).send().await?;
     if resp.url().path().contains("error.php") {
         bail!("MediaFire bloqueó o eliminó el archivo");
     }
@@ -64,7 +65,7 @@ pub async fn direct_link(client: &reqwest::Client, quickkey: &str) -> Result<Str
 }
 
 /// Verifies a file and returns its name, size and current direct link.
-pub async fn check_file(client: &reqwest::Client, quickkey: &str) -> Result<(String, u64, String)> {
+pub async fn check_file(client: &Http, quickkey: &str) -> Result<(String, u64, String)> {
     let r = api(client, "file/get_info.php", &[("quick_key", quickkey)]).await?;
     let fi = &r["file_info"];
     if fi["password_protected"].as_str() == Some("yes") {
@@ -74,7 +75,7 @@ pub async fn check_file(client: &reqwest::Client, quickkey: &str) -> Result<(Str
     Ok((fi["filename"].as_str().unwrap_or(quickkey).to_string(), num(&fi["size"]), url))
 }
 
-async fn folder_contents(client: &reqwest::Client, key: &str, content: &str) -> Result<Vec<Value>> {
+async fn folder_contents(client: &Http, key: &str, content: &str) -> Result<Vec<Value>> {
     let mut out = vec![];
     for chunk in 1..=20 {
         let chunk_s = chunk.to_string();
@@ -96,7 +97,7 @@ async fn folder_contents(client: &reqwest::Client, key: &str, content: &str) -> 
 }
 
 /// Lists a folder recursively (bounded depth and size).
-pub async fn list_folder(client: &reqwest::Client, key: &str) -> Result<(String, Vec<FolderFile>)> {
+pub async fn list_folder(client: &Http, key: &str) -> Result<(String, Vec<FolderFile>)> {
     let info = api(client, "folder/get_info.php", &[("folder_key", key)]).await?;
     let name = info["folder_info"]["name"].as_str().unwrap_or(key).to_string();
 

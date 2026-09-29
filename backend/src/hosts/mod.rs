@@ -9,6 +9,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use futures::StreamExt;
 
+use crate::http::Http;
 use crate::links::ParsedLink;
 use crate::models::{AudioInfo, Host, LinkInfo, LinkKind, RemoteFile};
 use crate::{peek, quality, torrents};
@@ -56,7 +57,7 @@ fn mega_key(link: &ParsedLink) -> Result<&str> {
 
 /// Lists every file behind a link. For single files this already verifies
 /// that the host will serve it.
-pub async fn plan(client: &reqwest::Client, link: &ParsedLink) -> Result<Plan> {
+pub async fn plan(client: &Http, link: &ParsedLink) -> Result<Plan> {
     let (name, is_folder, files) = match (link.host, link.kind) {
         (Host::Mega, LinkKind::File) => {
             let key = mega_key(link)?;
@@ -96,14 +97,20 @@ pub async fn plan(client: &reqwest::Client, link: &ParsedLink) -> Result<Plan> {
         (Host::Torrent, _) => bail!("los torrents se descargan con el cliente BitTorrent"),
         (Host::Pixeldrain, LinkKind::File) => {
             let (name, size) = pixeldrain::check_file(client, &link.id).await?;
-            let f = PlannedFile::new(name.clone(), size, Source::Direct { url: pixeldrain::download_url(&link.id) });
+            let f = PlannedFile::new(
+                name.clone(),
+                size,
+                Source::Direct { url: pixeldrain::download_url(client, &link.id) },
+            );
             (name, false, vec![f])
         }
         (Host::Pixeldrain, LinkKind::Folder) => {
             let (name, files) = pixeldrain::list(client, &link.id).await?;
             let files = files
                 .into_iter()
-                .map(|f| PlannedFile::new(f.name, f.size, Source::Direct { url: pixeldrain::download_url(&f.id) }))
+                .map(|f| {
+                    PlannedFile::new(f.name, f.size, Source::Direct { url: pixeldrain::download_url(client, &f.id) })
+                })
                 .collect();
             (name, true, files)
         }
@@ -120,7 +127,7 @@ pub async fn plan(client: &reqwest::Client, link: &ParsedLink) -> Result<Plan> {
 /// or a folder's first archive/audio file) is resolved to a direct URL and its
 /// first bytes are inspected. That both proves the host really serves it and
 /// reveals the true audio quality.
-pub async fn check(client: &reqwest::Client, link: &ParsedLink) -> Result<LinkInfo> {
+pub async fn check(client: &Http, link: &ParsedLink) -> Result<LinkInfo> {
     if link.host == Host::Torrent {
         return check_torrent(client, link).await;
     }
@@ -147,7 +154,7 @@ pub async fn check(client: &reqwest::Client, link: &ParsedLink) -> Result<LinkIn
 }
 
 /// A torrent is available when a peer holding every piece answers.
-async fn check_torrent(client: &reqwest::Client, link: &ParsedLink) -> Result<LinkInfo> {
+async fn check_torrent(client: &Http, link: &ParsedLink) -> Result<LinkInfo> {
     let swarm = torrents::verify(client, std::slice::from_ref(&link.id)).await.remove(&link.id).unwrap_or_default();
     if swarm.seeds == 0 {
         bail!("ninguna semilla completa responde ahora mismo");
@@ -164,7 +171,7 @@ async fn check_torrent(client: &reqwest::Client, link: &ParsedLink) -> Result<Li
 /// Downloads just the first audio file inside an archive to read its exact
 /// codec parameters. Used on demand for RARs, whose compression can't be
 /// decoded from the 128 KB peek.
-pub async fn probe_audio(client: &reqwest::Client, link: &ParsedLink) -> Result<AudioInfo> {
+pub async fn probe_audio(client: &Http, link: &ParsedLink) -> Result<AudioInfo> {
     let plan = plan(client, link).await?;
     let resolved = sample_url(client, &plan).await?;
     let p = peek(client, &resolved).await.context("no se pudo leer el inicio del archivo")?;
@@ -186,7 +193,7 @@ pub async fn probe_audio(client: &reqwest::Client, link: &ParsedLink) -> Result<
 
 /// Direct URL of the file that represents the link best: the first audio
 /// file, else the first archive, else whatever comes first.
-async fn sample_url(client: &reqwest::Client, plan: &Plan) -> Result<Resolved> {
+async fn sample_url(client: &Http, plan: &Plan) -> Result<Resolved> {
     let sample = plan
         .files
         .iter()
@@ -199,7 +206,7 @@ async fn sample_url(client: &reqwest::Client, plan: &Plan) -> Result<Resolved> {
     }
 }
 
-async fn peek(client: &reqwest::Client, resolved: &Resolved) -> Option<peek::Peek> {
+async fn peek(client: &Http, resolved: &Resolved) -> Option<peek::Peek> {
     let buf = fetch_range(client, resolved, 0, PEEK_BYTES).await?;
     let mut p = peek::inspect(&buf);
     // Embedded cover art can make the ID3 tag larger than the peek; read past it.
@@ -213,7 +220,7 @@ async fn peek(client: &reqwest::Client, resolved: &Resolved) -> Option<peek::Pee
 }
 
 /// Fetches `len` bytes from `start`, decrypting MEGA data on the way.
-async fn fetch_range(client: &reqwest::Client, (url, key): &Resolved, start: u64, len: usize) -> Option<Vec<u8>> {
+async fn fetch_range(client: &Http, (url, key): &Resolved, start: u64, len: usize) -> Option<Vec<u8>> {
     let resp = client
         .get(url)
         .header(reqwest::header::RANGE, format!("bytes={start}-{}", start + len as u64 - 1))
@@ -241,7 +248,7 @@ async fn fetch_range(client: &reqwest::Client, (url, key): &Resolved, start: u64
 }
 
 /// Resolves a source to a direct URL plus the MEGA key if bytes must be decrypted.
-pub async fn resolve(client: &reqwest::Client, source: &Source) -> Result<Resolved> {
+pub async fn resolve(client: &Http, source: &Source) -> Result<Resolved> {
     Ok(match source {
         Source::MegaFile { id, key } => {
             let (_, _, url, fk) = mega::check_file(client, id, key).await?;

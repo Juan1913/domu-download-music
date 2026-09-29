@@ -14,7 +14,7 @@ use base64::alphabet::URL_SAFE;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use serde_json::{Value, json};
 
-const API: &str = "https://g.api.mega.co.nz/cs";
+use crate::http::Http;
 
 const B64: GeneralPurpose = GeneralPurpose::new(
     &URL_SAFE,
@@ -95,8 +95,8 @@ fn decrypt_name(attr_b64: &str, key: &[u8; 16]) -> Option<String> {
     v.get("n")?.as_str().map(str::to_string)
 }
 
-async fn api(client: &reqwest::Client, body: Value, folder: Option<&str>) -> Result<Value> {
-    let mut url = format!("{API}?id={}", rand_id());
+async fn api(client: &Http, body: Value, folder: Option<&str>) -> Result<Value> {
+    let mut url = format!("{}?id={}", client.ep.mega_api, rand_id());
     if let Some(f) = folder {
         url.push_str("&n=");
         url.push_str(f);
@@ -132,7 +132,7 @@ fn error_text(code: i64) -> String {
 }
 
 /// Verifies a public file link and returns its name, size, download URL and key.
-pub async fn check_file(client: &reqwest::Client, id: &str, key: &str) -> Result<(String, u64, String, FileKey)> {
+pub async fn check_file(client: &Http, id: &str, key: &str) -> Result<(String, u64, String, FileKey)> {
     let fk = FileKey::from_full(&b64(key)?)?;
     // g=1 makes MEGA issue a download URL, which fails for taken-down files.
     let r = api(client, json!({"a": "g", "p": id, "g": 1, "ssl": 2}), None).await?;
@@ -145,7 +145,7 @@ pub async fn check_file(client: &reqwest::Client, id: &str, key: &str) -> Result
 }
 
 /// Lists a public folder. Returns its name and every file with its path.
-pub async fn list_folder(client: &reqwest::Client, id: &str, key: &str) -> Result<(String, Vec<FolderFile>)> {
+pub async fn list_folder(client: &Http, id: &str, key: &str) -> Result<(String, Vec<FolderFile>)> {
     let master: [u8; 16] =
         b64(key)?.get(..16).and_then(|k| k.try_into().ok()).context("clave de carpeta MEGA incompleta")?;
     let r = api(client, json!({"a": "f", "c": 1, "r": 1, "ca": 1}), Some(id)).await?;
@@ -227,7 +227,7 @@ pub async fn list_folder(client: &reqwest::Client, id: &str, key: &str) -> Resul
 }
 
 /// Download URL for a file node inside a public folder.
-pub async fn node_download_url(client: &reqwest::Client, folder_id: &str, handle: &str) -> Result<String> {
+pub async fn node_download_url(client: &Http, folder_id: &str, handle: &str) -> Result<String> {
     let r = api(client, json!({"a": "g", "g": 1, "n": handle, "ssl": 2}), Some(folder_id)).await?;
     Ok(r["g"].as_str().context("MEGA no devolvió URL de descarga")?.to_string())
 }

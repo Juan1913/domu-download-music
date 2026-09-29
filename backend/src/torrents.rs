@@ -19,6 +19,7 @@ use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpStream, UdpSocket};
 
+use crate::http::Http;
 use crate::util::{matches_all, normalize};
 
 /// Torrents checked at once; each one mostly waits on the network.
@@ -114,10 +115,15 @@ fn count(v: &Value) -> u32 {
     v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())).unwrap_or(0) as u32
 }
 
-async fn apibay(client: &reqwest::Client, q: &str) -> Result<Vec<Hit>> {
+async fn apibay(client: &Http, q: &str) -> Result<Vec<Hit>> {
     // Category 100 is "Audio" (music, FLAC, …).
-    let v: Value =
-        client.get("https://apibay.org/q.php").query(&[("q", q), ("cat", "100")]).send().await?.json().await?;
+    let v: Value = client
+        .get(format!("{}/q.php", client.ep.apibay))
+        .query(&[("q", q), ("cat", "100")])
+        .send()
+        .await?
+        .json()
+        .await?;
     Ok(v.as_array()
         .into_iter()
         .flatten()
@@ -137,7 +143,7 @@ async fn apibay(client: &reqwest::Client, q: &str) -> Result<Vec<Hit>> {
         .collect())
 }
 
-async fn searx_files(client: &reqwest::Client, base: &str, q: &str, page: u32) -> Result<Vec<Hit>> {
+async fn searx_files(client: &Http, base: &str, q: &str, page: u32) -> Result<Vec<Hit>> {
     let page = page.to_string();
     let v: Value = client
         .get(format!("{base}/search"))
@@ -168,12 +174,7 @@ async fn searx_files(client: &reqwest::Client, base: &str, q: &str, page: u32) -
 
 /// Searches every torrent source for each query and keeps the hits whose
 /// title names the artist, deduplicated by info-hash.
-pub async fn search(
-    client: &reqwest::Client,
-    searx: Option<&str>,
-    queries: &[String],
-    artist_toks: &[String],
-) -> Vec<Hit> {
+pub async fn search(client: &Http, searx: Option<&str>, queries: &[String], artist_toks: &[String]) -> Vec<Hit> {
     let mut jobs: Vec<futures::future::BoxFuture<'_, Result<Vec<Hit>>>> = vec![];
     for q in queries {
         jobs.push(Box::pin(apibay(client, q)));
@@ -244,10 +245,10 @@ fn peer_id() -> &'static [u8; 20] {
 
 /// Our public IPv4: trackers list us too once we've announced, and counting
 /// ourselves as a source would be a lie.
-async fn own_ip(client: &reqwest::Client) -> Option<Ipv4Addr> {
+async fn own_ip(client: &Http) -> Option<Ipv4Addr> {
     static IP: tokio::sync::OnceCell<Option<Ipv4Addr>> = tokio::sync::OnceCell::const_new();
     *IP.get_or_init(|| async {
-        let text = client.get("https://api.ipify.org").send().await.ok()?.text().await.ok()?;
+        let text = client.get(&client.ep.ipify).send().await.ok()?.text().await.ok()?;
         text.trim().parse().ok()
     })
     .await
@@ -390,10 +391,7 @@ async fn verify_one(hash: &str, own: Option<Ipv4Addr>) -> Swarm {
 
 /// Connects to each torrent's peers to see who really has it. Results
 /// arrive as each torrent finishes, so callers can stream them.
-pub async fn verify_stream(
-    client: &reqwest::Client,
-    hashes: Vec<String>,
-) -> impl futures::Stream<Item = (String, Swarm)> + '_ {
+pub async fn verify_stream(client: &Http, hashes: Vec<String>) -> impl futures::Stream<Item = (String, Swarm)> + '_ {
     let own = own_ip(client).await;
     futures::stream::iter(hashes)
         .map(move |h| async move {
@@ -403,7 +401,7 @@ pub async fn verify_stream(
         .buffer_unordered(VERIFY_CONCURRENCY)
 }
 
-pub async fn verify(client: &reqwest::Client, hashes: &[String]) -> HashMap<String, Swarm> {
+pub async fn verify(client: &Http, hashes: &[String]) -> HashMap<String, Swarm> {
     verify_stream(client, hashes.to_vec()).await.collect().await
 }
 

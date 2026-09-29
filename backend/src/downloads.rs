@@ -13,6 +13,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::Semaphore;
 
 use crate::hosts::{self, PlannedFile, mega::CtrDecryptor};
+use crate::http::Http;
 use crate::links::ParsedLink;
 use crate::models::Host;
 use crate::torrent_client::TorrentClient;
@@ -49,7 +50,7 @@ pub struct Job {
 }
 
 pub struct Manager {
-    client: reqwest::Client,
+    client: Http,
     torrents: Arc<TorrentClient>,
     dir: Mutex<PathBuf>,
     settings_path: PathBuf,
@@ -59,12 +60,7 @@ pub struct Manager {
 
 impl Manager {
     /// `default_dir` is used unless `settings_path` holds a folder chosen earlier.
-    pub fn new(
-        client: reqwest::Client,
-        torrents: Arc<TorrentClient>,
-        default_dir: PathBuf,
-        settings_path: PathBuf,
-    ) -> Self {
+    pub fn new(client: Http, torrents: Arc<TorrentClient>, default_dir: PathBuf, settings_path: PathBuf) -> Self {
         let saved = std::fs::read_to_string(&settings_path)
             .ok()
             .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())

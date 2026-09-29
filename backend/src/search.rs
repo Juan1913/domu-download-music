@@ -12,6 +12,7 @@ use serde_json::Value;
 use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinSet;
 
+use crate::http::Http;
 use crate::links::{ParsedLink, find_links};
 use crate::models::{Host, LinkInfo, LinkKind, Progress, SearchEvent, SearchResult};
 use crate::musicbrainz::{Album, MusicBrainz, match_album};
@@ -126,7 +127,7 @@ fn status(m: &str) -> SearchEvent {
 }
 
 pub struct Searcher {
-    client: reqwest::Client,
+    client: Http,
     engines: engines::Engines,
     musicbrainz: MusicBrainz,
     blogs: BlogStore,
@@ -135,10 +136,10 @@ pub struct Searcher {
 }
 
 impl Searcher {
-    pub fn new(client: reqwest::Client, blogs: BlogStore) -> Self {
-        let engines = engines::Engines::from_env(client.clone());
+    pub fn new(client: Http, blogs: BlogStore) -> Self {
+        let engines = engines::Engines::from_env(client.client().clone());
         Self {
-            musicbrainz: MusicBrainz::new(client.clone()),
+            musicbrainz: MusicBrainz::new(client.client().clone()),
             client,
             engines,
             blogs,
@@ -147,7 +148,7 @@ impl Searcher {
         }
     }
 
-    pub fn http(&self) -> &reqwest::Client {
+    pub fn http(&self) -> &Http {
         &self.client
     }
 
@@ -672,7 +673,10 @@ mod tests {
 
     #[test]
     fn extracts_candidates_with_context() {
-        let searcher = Searcher::new(reqwest::Client::new(), BlogStore::load(PathBuf::from("/nonexistent")));
+        let searcher = Searcher::new(
+            Http::new(reqwest::Client::new(), Default::default()),
+            BlogStore::load(PathBuf::from("/nonexistent")),
+        );
         let page = Page {
             url: "https://x.blogspot.com/p.html".into(),
             title: "Cock Sparrer - Discografía".into(),
