@@ -99,7 +99,7 @@ export interface CheckResponse {
 }
 
 /** Screens reachable from the sidebar. */
-export type View = 'search' | 'downloads' | 'check' | 'help'
+export type View = 'search' | 'downloads' | 'check' | 'settings' | 'help'
 
 export interface DirListing {
   path: string

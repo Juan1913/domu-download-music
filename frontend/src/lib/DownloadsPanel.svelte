@@ -3,11 +3,12 @@
   import Check from 'phosphor-svelte/lib/CheckIcon'
   import DownloadSimple from 'phosphor-svelte/lib/DownloadSimpleIcon'
   import FolderOpen from 'phosphor-svelte/lib/FolderOpenIcon'
-  import { picker } from './picker.svelte'
   import Warning from 'phosphor-svelte/lib/WarningIcon'
   import X from 'phosphor-svelte/lib/XIcon'
+  import ConfirmButton from './ConfirmButton.svelte'
+  import { downloads, shortPath } from './downloads.svelte'
   import { bytes } from './format'
-  import { downloads } from './downloads.svelte'
+  import { picker } from './picker.svelte'
   import type { JobStatus } from './types'
 
   /** `limit` shows a compact list (side panel) with a link to the full view. */
@@ -19,8 +20,7 @@
 
   const jobs = $derived(limit ? downloads.jobs.slice(0, limit) : downloads.jobs)
 
-  /** Last two folders of the path, e.g. "Música/DownloadMusic". */
-  const shortDir = $derived(downloads.dir.split('/').filter(Boolean).slice(-2).join('/'))
+  const shortDir = $derived(shortPath(downloads.dir))
 
   async function changeDir() {
     const dir = await picker.choose(downloads.dir, 'Carpeta de descargas por defecto')
@@ -50,8 +50,6 @@
     <button onclick={changeDir}>Cambiar</button>
   </div>
 
-  {#if downloads.error}<p class="err">{downloads.error}</p>{/if}
-
   {#if downloads.jobs.length === 0}
     <div class="empty">
       <DownloadSimple size={20} />
@@ -68,13 +66,15 @@
               {:else}<DownloadSimple size={14} weight="bold" />{/if}
             </span>
             <strong title={job.name}>{job.name}</strong>
-            <button
-              class="btn icon quiet sm"
-              title={job.status === 'running' || job.status === 'queued' ? 'Cancelar' : 'Quitar de la lista'}
-              aria-label="Cancelar o quitar"
-              onclick={() => downloads.remove(job.id)}>
-              <X size={14} />
-            </button>
+            {#if job.status === 'running' || job.status === 'queued'}
+              <ConfirmButton class="icon quiet sm" label="Cancelar descarga" confirmLabel="¿Cancelar?" onconfirm={() => downloads.remove(job.id)}>
+                <X size={14} />
+              </ConfirmButton>
+            {:else}
+              <button class="btn icon quiet sm" title="Quitar de la lista" aria-label="Quitar de la lista" onclick={() => downloads.remove(job.id)}>
+                <X size={14} />
+              </button>
+            {/if}
           </div>
           {#if job.status === 'running' || job.status === 'queued'}
             <div class="track"><span style:width="{pct(job.bytes_done, job.bytes_total)}%"></span></div>

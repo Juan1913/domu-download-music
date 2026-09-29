@@ -33,9 +33,7 @@ const USER_AGENT: &str =
 async fn main() -> anyhow::Result<()> {
     // Optional backend/.env with SEARXNG_URL, BRAVE_API_KEY, etc.
     let _ = dotenvy::dotenv();
-    tracing_subscriber::fmt()
-        .with_env_filter(std::env::var("RUST_LOG").unwrap_or_else(|_| "downloadmusic=info".into()))
-        .init();
+    tracing_subscriber::fmt().with_env_filter(std::env::var("RUST_LOG").unwrap_or_else(|_| "domu=info".into())).init();
 
     let client = reqwest::Client::builder()
         .user_agent(USER_AGENT)

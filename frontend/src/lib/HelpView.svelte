@@ -1,6 +1,6 @@
 <section class="help">
   <h1>Cómo funciona</h1>
-  <p class="lead">DownloadMusic busca discos en blogs, en la web y en torrents, y solo te enseña los enlaces que puede descargar ahora mismo.</p>
+  <p class="lead">Domu busca discos en blogs, en la web y en torrents, y solo te enseña los enlaces que puede descargar ahora mismo.</p>
 
   <div class="grid">
     <article>

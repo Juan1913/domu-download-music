@@ -1,12 +1,10 @@
 <script lang="ts">
-  import CheckCircle from 'phosphor-svelte/lib/CheckCircleIcon'
   import DownloadSimple from 'phosphor-svelte/lib/DownloadSimpleIcon'
-  import FolderOpen from 'phosphor-svelte/lib/FolderOpenIcon'
   import Queue from 'phosphor-svelte/lib/QueueIcon'
   import X from 'phosphor-svelte/lib/XIcon'
   import { downloads } from './downloads.svelte'
   import { bytes } from './format'
-  import type { Job } from './types'
+  import ConfirmButton from './ConfirmButton.svelte'
 
   let { onopen }: { onopen: () => void } = $props()
 
@@ -15,40 +13,9 @@
   const queued = $derived(downloads.jobs.filter((j) => j.status === 'queued').length)
   const pct = $derived(current && current.bytes_total ? Math.min(100, (current.bytes_done / current.bytes_total) * 100) : 0)
 
-  // When a job we saw running finishes, keep it on the bar for a while so the
-  // folder can be opened right away.
-  let seenActive = new Set<string>()
-  let justDone = $state<Job | null>(null)
-  let timer: ReturnType<typeof setTimeout> | undefined
-  $effect(() => {
-    for (const j of downloads.jobs) {
-      if (j.status === 'running' || j.status === 'queued') seenActive.add(j.id)
-      else if (j.status === 'done' && seenActive.has(j.id)) {
-        seenActive.delete(j.id)
-        justDone = j
-        clearTimeout(timer)
-        timer = setTimeout(() => (justDone = null), 20000)
-      }
-    }
-  })
 </script>
 
-{#if !current && justDone}
-  <div class="nowbar" role="status" aria-live="polite">
-    <div class="who">
-      <span class="icon done"><CheckCircle size={20} weight="fill" /></span>
-      <span class="text">
-        <strong title={justDone.name}>{justDone.name}</strong>
-        <span>Descarga completada <span class="mono">{bytes(justDone.bytes_total)}</span></span>
-      </span>
-    </div>
-    <span class="where mono" title={justDone.path}>{justDone.path}</span>
-    <div class="actions">
-      <button class="btn primary" onclick={() => justDone && downloads.open(justDone.id)}><FolderOpen size={16} /> Abrir carpeta</button>
-      <button class="btn icon quiet" aria-label="Cerrar" onclick={() => (justDone = null)}><X size={16} /></button>
-    </div>
-  </div>
-{:else if current}
+{#if current}
   <div class="nowbar" role="status" aria-live="polite">
     <div class="who">
       <span class="icon"><DownloadSimple size={18} weight="bold" /></span>
@@ -70,9 +37,9 @@
     <div class="actions">
       {#if queued}<span class="queued mono"><Queue size={15} /> {queued} en cola</span>{/if}
       <button class="btn quiet" onclick={onopen}>Ver descargas</button>
-      <button class="btn icon quiet" title="Cancelar" aria-label="Cancelar descarga" onclick={() => downloads.remove(current.id)}>
+      <ConfirmButton class="icon quiet" label="Cancelar descarga" confirmLabel="¿Cancelar?" onconfirm={() => downloads.remove(current.id)}>
         <X size={16} />
-      </button>
+      </ConfirmButton>
     </div>
   </div>
 {/if}
@@ -103,11 +70,14 @@
   .bar span { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width 0.6s var(--ease); }
   .bar i { position: absolute; top: 50%; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); transition: left 0.6s var(--ease); }
   .actions { display: flex; justify-content: flex-end; align-items: center; gap: 4px; }
-  .where { font-size: 12px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .queued { display: inline-flex; align-items: center; gap: 5px; margin-right: 8px; font-size: 12px; color: var(--text-3); }
 
   @media (max-width: 900px) {
     .nowbar { grid-template-columns: minmax(0, 1fr) auto; height: auto; padding: 10px 16px; gap: 8px 16px; }
+  }
+  @media (max-width: 760px) {
+    /* Sits above the mobile tab bar. */
+    .nowbar { bottom: calc(60px + env(safe-area-inset-bottom)); }
     .timeline { grid-column: 1 / -1; grid-row: 2; }
     .queued, .actions .quiet:not(.icon) { display: none; }
   }

@@ -55,7 +55,7 @@ impl MusicBrainz {
             .get(format!("{API}/{path}"))
             .query(query)
             .query(&[("fmt", "json")])
-            .header(reqwest::header::USER_AGENT, "DownloadMusic/0.1 ( https://github.com/ )")
+            .header(reqwest::header::USER_AGENT, "Domu/0.1 (local music finder)")
             .send()
             .await;
         *last = Some(Instant::now());

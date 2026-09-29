@@ -314,7 +314,7 @@ pub fn extract_first_audio(buf: &[u8]) -> Option<AudioInfo> {
         return None;
     }
     // unrar only reads from disk, so stage the prefix in a temporary file.
-    let path = std::env::temp_dir().join(format!("downloadmusic-{}.rar", uuid::Uuid::new_v4()));
+    let path = std::env::temp_dir().join(format!("domu-{}.rar", uuid::Uuid::new_v4()));
     std::fs::write(&path, buf).ok()?;
     let result = (|| {
         let mut archive = unrar::Archive::new(&path).open_for_processing().ok()?;

@@ -319,16 +319,24 @@ fn inside_app(dir: &Path) -> bool {
     app_root().is_some_and(|root| dir.starts_with(root))
 }
 
-/// `~/Música/DownloadMusic` (or Music, Descargas, Downloads), never inside the app.
+/// `~/Música/Domu` (or Music, Descargas, Downloads), never inside the app.
+///
+/// The app used to be called DownloadMusic: an existing `…/DownloadMusic`
+/// folder is renamed once so earlier downloads stay where the app looks.
 pub fn default_download_dir() -> PathBuf {
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from);
-    let Some(home) = home else { return std::env::temp_dir().join("DownloadMusic") };
-    ["Música", "Music", "Descargas", "Downloads"]
-        .iter()
-        .map(|n| home.join(n))
-        .find(|p| p.is_dir())
-        .unwrap_or(home)
-        .join("DownloadMusic")
+    let Some(home) = home else { return std::env::temp_dir().join("Domu") };
+    let base =
+        ["Música", "Music", "Descargas", "Downloads"].iter().map(|n| home.join(n)).find(|p| p.is_dir()).unwrap_or(home);
+    let dir = base.join("Domu");
+    let legacy = base.join("DownloadMusic");
+    if !dir.exists() && legacy.is_dir() {
+        match std::fs::rename(&legacy, &dir) {
+            Ok(()) => tracing::info!("carpeta {} renombrada a {}", legacy.display(), dir.display()),
+            Err(e) => tracing::warn!("no se pudo renombrar {}: {e}", legacy.display()),
+        }
+    }
+    dir
 }
 
 /// Creates `dir` if needed and checks we can write there.
@@ -341,7 +349,7 @@ fn writable_dir(dir: &Path) -> Result<PathBuf> {
     }
     std::fs::create_dir_all(dir).with_context(|| format!("no se pudo crear {}", dir.display()))?;
     let dir = dir.canonicalize()?;
-    let probe = dir.join(".downloadmusic-write-test");
+    let probe = dir.join(".domu-write-test");
     std::fs::write(&probe, b"").with_context(|| format!("sin permiso de escritura en {}", dir.display()))?;
     let _ = std::fs::remove_file(probe);
     Ok(dir)

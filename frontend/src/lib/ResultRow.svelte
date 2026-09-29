@@ -13,7 +13,13 @@
   import { bytes, domain, hostLabel, isVerifiedQuality, needsProbe, qualityDetail, qualityFormat, qualitySource } from './format'
   import type { SearchResult } from './types'
 
-  let { result, index, coverId = null }: { result: SearchResult; index: number; coverId?: string | null } = $props()
+  /** `mirrors`: the same file (name and size) found on other hosts or pages. */
+  let {
+    result,
+    index,
+    coverId = null,
+    mirrors = [],
+  }: { result: SearchResult; index: number; coverId?: string | null; mirrors?: SearchResult[] } = $props()
   let expanded = $state(false)
   let probing = $state(false)
   let probeError = $state<string | null>(null)
@@ -23,6 +29,7 @@
   const isTorrent = $derived(result.host === 'torrent')
   const title = $derived(result.album || result.name)
   const subtitle = $derived(result.name && result.name !== result.album ? result.name : '')
+  const canExpand = $derived(result.files.length > 0 || mirrors.length > 0)
 
   async function downloadTo() {
     const dest = await picker.choose(downloads.dir, `Descargar «${title}» en…`)
@@ -94,6 +101,11 @@
         {domain(result.page_url)}
       </a>
     {/if}
+    {#if mirrors.length}
+      <button class="mirrors" onclick={() => (expanded = !expanded)} aria-expanded={expanded}>
+        +{mirrors.length} {mirrors.length === 1 ? 'espejo' : 'espejos'}
+      </button>
+    {/if}
   </div>
 
   <div class="size mono">
@@ -120,14 +132,33 @@
     </a>
     <button
       class="btn icon quiet toggle"
-      disabled={!result.files.length}
+      disabled={!canExpand}
       onclick={() => (expanded = !expanded)}
-      title={result.files.length ? (expanded ? 'Ocultar archivos' : 'Ver archivos') : 'Sin lista de archivos'}
-      aria-label="Ver archivos"
+      title={canExpand ? (expanded ? 'Ocultar detalles' : 'Ver archivos y espejos') : 'Sin más detalles'}
+      aria-label="Ver detalles"
       aria-expanded={expanded}>
       <CaretDown size={16} />
     </button>
   </div>
+
+  {#if expanded && mirrors.length}
+    <ul class="mirror-list" aria-label="Otras fuentes del mismo archivo">
+      {#each mirrors as m (m.id)}
+        <li>
+          <span class="host">{hostLabel[m.host]}</span>
+          <span class="meta">
+            {#if m.host === 'torrent'}{m.seeders} semillas{:else if m.page_url}{domain(m.page_url)}{/if}
+          </span>
+          <button class="btn soft sm" disabled={downloads.busyUrls.has(m.url)} onclick={() => downloads.start(m.url, title)}>
+            <DownloadSimple size={14} weight="bold" /> Descargar
+          </button>
+          <a class="btn icon quiet sm" href={m.url} target="_blank" rel="noreferrer noopener" aria-label="Abrir enlace">
+            <ArrowSquareOut size={15} />
+          </a>
+        </li>
+      {/each}
+    </ul>
+  {/if}
 
   {#if expanded && result.files.length}
     <ol class="files">
@@ -145,7 +176,7 @@
   .row {
     display: grid;
     grid-template-columns: 28px 48px minmax(0, 1fr) 136px 76px auto;
-    grid-template-areas: 'num thumb main source size actions' '. . files files files files';
+    grid-template-areas: 'num thumb main source size actions' '. . mirrors mirrors mirrors mirrors' '. . files files files files';
     align-items: center;
     column-gap: 16px;
     padding: 10px 12px;
@@ -161,6 +192,13 @@
   .size { grid-area: size; }
   .actions { grid-area: actions; }
   .files { grid-area: files; margin-top: 10px; }
+  .mirror-list { grid-area: mirrors; margin: 10px 0 0; padding: 4px; list-style: none; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg); }
+  .mirror-list li { display: grid; grid-template-columns: 110px minmax(0, 1fr) auto auto; align-items: center; gap: 12px; padding: 4px 8px; font-size: 12.5px; }
+  .mirror-list .meta { color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sm { height: 28px; font-size: 12px; }
+  .icon.sm { width: 28px; }
+  .mirrors { width: fit-content; margin-top: 2px; padding: 0; border: none; background: none; font: inherit; font-size: 12px; font-weight: 550; color: var(--accent); cursor: pointer; }
+  .mirrors:hover { text-decoration: underline; text-underline-offset: 3px; }
 
   .quality { flex: none; display: inline-flex; align-items: center; gap: 6px; }
   .fmt {
@@ -232,7 +270,7 @@
   @media (max-width: 900px) {
     .row {
       grid-template-columns: 48px minmax(0, 1fr) auto;
-      grid-template-areas: 'thumb main main' 'source source size' 'actions actions actions' 'files files files';
+      grid-template-areas: 'thumb main main' 'source source size' 'actions actions actions' 'mirrors mirrors mirrors' 'files files files';
       row-gap: 6px;
     }
     .num { display: none; }

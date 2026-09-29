@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
+  import ArrowClockwise from 'phosphor-svelte/lib/ArrowClockwiseIcon'
   import ClockCounterClockwise from 'phosphor-svelte/lib/ClockCounterClockwiseIcon'
   import MagnifyingGlass from 'phosphor-svelte/lib/MagnifyingGlassIcon'
   import Warning from 'phosphor-svelte/lib/WarningIcon'
@@ -10,6 +11,11 @@
   import { hostLabel } from './lib/format'
   import FolderPicker from './lib/FolderPicker.svelte'
   import HelpView from './lib/HelpView.svelte'
+  import Logo from './lib/Logo.svelte'
+  import MobileNav from './lib/MobileNav.svelte'
+  import { applyTheme, prefs } from './lib/prefs.svelte'
+  import SettingsView from './lib/SettingsView.svelte'
+  import Toaster from './lib/Toaster.svelte'
   import { downloads } from './lib/downloads.svelte'
   import NowBar from './lib/NowBar.svelte'
   import { recents } from './lib/recents.svelte'
@@ -33,26 +39,16 @@
   let hostFilter = $state<Set<Host>>(new Set())
   let discography = $state<Discography | null>(null)
   let albumFilter = $state<string | null>(null)
-  let deep = $state(loadDeep())
+  let connectionLost = $state(false)
   let stop: (() => void) | null = null
   let searchInput = $state<HTMLInputElement>()
 
   const examples = ['Ramones', 'Cock Sparrer', 'Perkele', 'The Clash']
-
-  function loadDeep(): boolean {
-    try {
-      return localStorage.getItem('deep') !== '0'
-    } catch {
-      return true
-    }
-  }
+  const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 
   $effect(() => {
-    try {
-      localStorage.setItem('deep', deep ? '1' : '0')
-    } catch {
-      // Private mode: the toggle just won't be remembered.
-    }
+    const where = view === 'search' && searchedFor ? searchedFor : null
+    document.title = where ? `${where} - Domu` : 'Domu'
   })
 
   const tierRank: Record<Tier, number> = { lossless: 0, lossy: 1, unknown: 2 }
@@ -85,6 +81,20 @@
     })
   })
 
+  /** The same file (name without extension + exact size) on several hosts or
+   * pages collapses into one row; the best-ranked copy leads. */
+  const groups = $derived.by(() => {
+    const byKey = new Map<string, { lead: SearchResult; mirrors: SearchResult[] }>()
+    for (const r of visible) {
+      const stem = r.name.toLowerCase().replace(/\.[a-z0-9]{2,4}$/, '').trim()
+      const key = r.host !== 'torrent' && r.size > 0 && stem ? `${stem}|${r.size}` : r.id
+      const g = byKey.get(key)
+      if (g) g.mirrors.push(r)
+      else byKey.set(key, { lead: r, mirrors: [] })
+    }
+    return [...byKey.values()]
+  })
+
   const checkedPct = $derived(progress && progress.links_found ? (progress.links_checked / progress.links_found) * 100 : 0)
 
   function run(e?: SubmitEvent) {
@@ -101,11 +111,12 @@
     searchedFor = q
     recents.add(q)
     history.replaceState(null, '', `?q=${encodeURIComponent(q)}`)
+    connectionLost = false
     running = true
     status = 'Iniciando búsqueda…'
     stop = search(
       q,
-      deep,
+      prefs.deep,
       (ev) => {
         switch (ev.type) {
           case 'status':
@@ -131,7 +142,10 @@
         }
       },
       () => {
-        if (running) status = 'Se perdió la conexión con el servidor.'
+        if (running) {
+          status = 'Se perdió la conexión con el servidor.'
+          connectionLost = true
+        }
         running = false
       },
     )
@@ -143,6 +157,7 @@
   }
 
   onMount(() => {
+    applyTheme(prefs.theme)
     downloads.loadSettings()
     const q = new URLSearchParams(location.search).get('q')
     if (q) searchFor(q)
@@ -155,6 +170,20 @@
     status = 'Búsqueda detenida.'
   }
 
+  /** "/" or Ctrl/Cmd+K jump to search; Esc stops a search or leaves the box. */
+  function onKey(e: KeyboardEvent) {
+    const typing = e.target instanceof HTMLElement && e.target.closest('input, textarea, select, [contenteditable]')
+    if ((e.key === 'k' && (e.ctrlKey || e.metaKey)) || (e.key === '/' && !typing)) {
+      e.preventDefault()
+      view = 'search'
+      searchInput?.focus()
+      searchInput?.select()
+    } else if (e.key === 'Escape' && e.target === searchInput) {
+      if (running) cancel()
+      else searchInput?.blur()
+    }
+  }
+
   function toggleHost(h: Host) {
     const next = new Set(hostFilter)
     if (next.has(h)) next.delete(h)
@@ -163,10 +192,15 @@
   }
 </script>
 
+<svelte:window onkeydown={onKey} />
+
+<a class="skip" href="#contenido">Saltar al contenido</a>
+
 <div class="app">
   <Sidebar bind:view />
 
-  <main>
+  <main id="contenido" tabindex="-1">
+    <a class="mobile-brand" href="/" aria-label="Domu, inicio"><Logo size={26} /> domu</a>
     <form class="search" onsubmit={run} role="search">
       <div class="field">
         <MagnifyingGlass size={17} />
@@ -177,9 +211,10 @@
           placeholder="Busca un grupo o artista"
           aria-label="Grupo o artista"
           autocomplete="off" />
+        <kbd class="hint" aria-hidden="true">{isMac ? '⌘' : 'Ctrl'} K</kbd>
       </div>
       <label class="switch" title="Discografía de MusicBrainz, una búsqueda por disco y torrents. Tarda en torno a un minuto.">
-        <input type="checkbox" bind:checked={deep} disabled={running} />
+        <input type="checkbox" checked={prefs.deep} disabled={running} onchange={(e) => prefs.setDeep(e.currentTarget.checked)} />
         <span class="knob" aria-hidden="true"></span>
         Profunda
       </label>
@@ -197,6 +232,8 @@
       <div class="page"><h1 class="page-title">Descargas</h1><DownloadsPanel /></div>
     {:else if view === 'check'}
       <div class="page narrow"><h1 class="page-title">Comprobar un enlace</h1><CheckLink /></div>
+    {:else if view === 'settings'}
+      <SettingsView />
     {:else if view === 'help'}
       <HelpView />
     {:else if searchedFor}
@@ -204,7 +241,14 @@
         <div class="artist-head">
           <h1>{discography?.artist ?? searchedFor}</h1>
           {#if discography?.disambiguation}<p class="dis">{discography.disambiguation}</p>{/if}
-          {#if status}<p class="status" class:live={running}>{status}</p>{/if}
+          {#if status}
+            <p class="status" class:live={running}>
+              {status}
+              {#if connectionLost}
+                <button class="retry" onclick={() => searchFor(searchedFor)}><ArrowClockwise size={14} /> Reintentar</button>
+              {/if}
+            </p>
+          {/if}
         </div>
         {#if progress}
           <dl class="stats">
@@ -259,8 +303,12 @@
             <span>#</span><span></span><span>Disco y calidad</span><span>Fuente</span><span class="r">Tamaño</span><span></span>
           </div>
           <div class="list">
-            {#each visible as r, i (r.id)}
-              <ResultRow result={r} index={i + 1} coverId={r.album_match ? coverOf.get(r.album_match) : null} />
+            {#each groups as g, i (g.lead.id)}
+              <ResultRow
+                result={g.lead}
+                mirrors={g.mirrors}
+                index={i + 1}
+                coverId={g.lead.album_match ? coverOf.get(g.lead.album_match) : null} />
             {/each}
           </div>
         {:else if running}
@@ -319,6 +367,8 @@
 </div>
 
 <NowBar onopen={() => (view = 'downloads')} />
+<MobileNav bind:view />
+<Toaster />
 <FolderPicker />
 
 <style>
@@ -345,7 +395,15 @@
   .search { display: flex; align-items: center; gap: 14px; }
   .field { position: relative; flex: 1; max-width: 560px; display: flex; align-items: center; }
   .field :global(svg) { position: absolute; left: 16px; color: var(--text-3); pointer-events: none; }
-  .field input { width: 100%; height: 42px; padding: 0 16px 0 44px; font-size: 14px; border-radius: 999px; background: var(--surface); }
+  .field input { width: 100%; height: 42px; padding: 0 64px 0 44px; font-size: 14px; border-radius: 999px; background: var(--surface); }
+  .field input::-webkit-search-cancel-button { display: none; }
+  .hint { position: absolute; right: 14px; padding: 1px 7px; border: 1px solid var(--border-strong); border-radius: 5px; font-family: var(--mono); font-size: 11px; color: var(--text-3); pointer-events: none; }
+  .field input:focus + .hint { display: none; }
+  .skip { position: absolute; left: 12px; top: -48px; z-index: 50; padding: 8px 14px; border-radius: var(--r-sm); background: var(--accent); color: var(--on-accent); font-weight: 600; text-decoration: none; }
+  .skip:focus { top: 12px; }
+  main:focus { outline: none; }
+  .mobile-brand { display: none; align-items: center; gap: 8px; margin-bottom: 14px; font-weight: 700; font-size: 18px; letter-spacing: -0.04em; text-decoration: none; }
+  .retry { display: inline-flex; align-items: center; gap: 4px; margin-left: 10px; padding: 2px 8px; border: none; border-radius: 6px; background: var(--accent-soft); color: var(--accent); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
   .search .btn { height: 38px; padding: 0 18px; }
 
   .switch { position: relative; display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); cursor: pointer; user-select: none; white-space: nowrap; }
@@ -463,7 +521,9 @@
   @media (max-width: 760px) {
     .app { grid-template-columns: minmax(0, 1fr); }
     .app > :global(.sidebar) { display: none; }
-    main { padding: 16px 16px 140px; }
+    main { padding: 16px 16px 170px; }
+    .hint { display: none; }
+    .mobile-brand { display: flex; }
     .search { flex-wrap: wrap; }
     .field { flex-basis: 100%; max-width: none; }
     .search .btn { flex: 1; }

@@ -2,8 +2,8 @@
 @import '@fontsource-variable/geist-mono';
 
 /*
- * Design tokens. Zinc neutrals, one accent (emerald) used for primary
- * actions and for the lossless tier. Radii: 8px controls, 12px surfaces.
+ * Domu design tokens. Neutral greys, one blue accent for primary actions and
+ * the lossless tier. Radii: 8px controls, 14px surfaces, full for pills.
  */
 :root {
   --bg: #f4f4f6;
@@ -20,6 +20,7 @@
   --accent-soft: rgb(37 99 235 / 0.09);
   --accent-ring: rgb(37 99 235 / 0.25);
   --on-accent: #ffffff;
+  --ok: #16a34a;
   --danger: #dc2626;
   --danger-soft: rgb(220 38 38 / 0.08);
   --warn: #92400e;
@@ -39,9 +40,37 @@
   -webkit-font-smoothing: antialiased;
 }
 
-/* Dark is the primary look (music-app dashboard), blue accent; light stays available. */
+/*
+ * Dark is the primary look (music-app dashboard, blue accent). The theme
+ * follows the system unless the user picks one (data-theme on <html>).
+ * Both blocks hold the same dark tokens.
+ */
+:root[data-theme='dark'] {
+  --bg: #0d0d10;
+  --sidebar: #111115;
+  --surface: #16161b;
+  --surface-2: #1d1d23;
+  --border: #25252d;
+  --border-strong: #33333d;
+  --text: #f3f3f6;
+  --text-2: #a4a4b0;
+  --text-3: #7c7c88;
+  --accent: #3b82f6;
+  --accent-strong: #60a5fa;
+  --accent-soft: rgb(59 130 246 / 0.14);
+  --accent-ring: rgb(59 130 246 / 0.34);
+  --on-accent: #ffffff;
+  --ok: #4ade80;
+  --danger: #f87171;
+  --danger-soft: rgb(248 113 113 / 0.1);
+  --warn: #fcd34d;
+  --warn-soft: rgb(252 211 77 / 0.08);
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.45);
+  color-scheme: dark;
+}
+
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme='light']) {
     --bg: #0d0d10;
     --sidebar: #111115;
     --surface: #16161b;
@@ -56,6 +85,7 @@
     --accent-soft: rgb(59 130 246 / 0.14);
     --accent-ring: rgb(59 130 246 / 0.34);
     --on-accent: #ffffff;
+    --ok: #4ade80;
     --danger: #f87171;
     --danger-soft: rgb(248 113 113 / 0.1);
     --warn: #fcd34d;

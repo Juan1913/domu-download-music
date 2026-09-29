@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Arranca backend (Rust, :8787) y frontend (Vite, :5173) en modo desarrollo.
+# Domu en modo desarrollo: backend (Rust, :8787) y frontend (Vite, :5173).
 set -euo pipefail
 cd "$(dirname "$0")"
 (cd backend && cargo run) &

@@ -237,7 +237,7 @@ fn rand_u32() -> u32 {
 fn peer_id() -> &'static [u8; 20] {
     static ID: OnceLock<[u8; 20]> = OnceLock::new();
     ID.get_or_init(|| {
-        let mut id = *b"-DM0001-000000000000";
+        let mut id = *b"-DU0001-000000000000";
         id[8..].copy_from_slice(&uuid::Uuid::new_v4().as_bytes()[..12]);
         id
     })

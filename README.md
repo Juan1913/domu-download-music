@@ -1,111 +1,114 @@
-# DownloadMusic
+# Domu
 
-Buscador de discos con **enlaces verificados**. Rastrea blogs y la web en busca de
-enlaces de **MEGA**, **MediaFire** y **Pixeldrain**, comprueba cada uno contra el
-propio servidor y muestra solo los que siguen disponibles, separados en dos
-calidades: **Lossless (FLAC)** y **MP3**. Las descargas se hacen desde la app.
+Buscador de discos con **enlaces que funcionan**. Rastrea blogs, la web y
+torrents, comprueba cada enlace contra su propio servidor y muestra solo lo que
+se puede descargar ahora mismo, separado en **Lossless (FLAC)** y **MP3**. Las
+descargas se hacen desde la app, a una carpeta fuera del programa.
 
-- `backend/`: Rust (axum + tokio + reqwest)
-- `frontend/`: Svelte 5 + Vite + TypeScript
+- `backend/`: Rust (axum, tokio, reqwest, librqbit)
+- `frontend/`: Svelte 5, Vite y TypeScript
+- `searxng/`: metabuscador local (Docker), opcional pero recomendado
 
 ## Arranque
 
-```bash
-./dev.sh                 # backend en :8787 + frontend en http://localhost:5173
-```
-
-Producción (un solo proceso sirve la API y la web):
+Primera vez:
 
 ```bash
-cd frontend && npm install && npm run build
-cd ../backend && cargo run --release   # http://localhost:8787
+cp backend/.env.example backend/.env
+cp searxng/settings.example.yml searxng/settings.yml   # pon una secret_key aleatoria
+(cd searxng && docker compose up -d)                   # buscador web en :8888
+(cd frontend && npm install && npm run build)
+(cd backend && cargo run --release)                    # http://localhost:8787
 ```
+
+Las siguientes veces basta con `cd backend && cargo run --release`.
+
+Para desarrollar, `./dev.sh` levanta el backend y el frontend con recarga en
+caliente en http://localhost:5173.
 
 ## Cómo funciona
 
-1. **Descubrimiento**: Brave Search (3 consultas por búsqueda) + el buscador interno
-   de cada blog de Blogger conocido (`backend/data/blogs.txt`). Cada blog de
-   Blogger que aporta enlaces se añade solo a esa lista, así que la cobertura
-   crece con el uso.
-2. **Extracción**: detecta enlaces de MEGA (formatos nuevo y antiguo, archivos y
-   carpetas), MediaFire y Pixeldrain. Toma el título del disco del texto que hay
-   sobre el enlace. Si el post no trata del grupo buscado (recopilatorios,
-   versiones), solo se aceptan los enlaces cuya etiqueta nombra al grupo.
-3. **Verificación**: cada enlace se valida contra el host.
-   - MEGA: la API tiene que emitir una URL de descarga y la clave tiene que
+1. **Descubrimiento.** Consultas a SearXNG (o a Brave), más el buscador interno
+   de cada blog de Blogger conocido. Los blogs que aportan enlaces se recuerdan
+   en `backend/data/blogs.txt` (la lista inicial es `blogs.seed.txt`). Con la
+   **búsqueda profunda** se trae además la discografía de MusicBrainz y se busca
+   disco por disco, en la web y en torrents.
+2. **Extracción.** Enlaces de MEGA (formatos nuevo y antiguo, archivos y
+   carpetas), MediaFire, Pixeldrain y magnets. El título del disco sale del texto
+   que rodea al enlace. En posts que no tratan del grupo (recopilatorios,
+   versiones) solo cuentan los enlaces cuya etiqueta nombra al grupo.
+3. **Verificación.** Nada se muestra sin comprobarlo:
+   - **MEGA**: la API tiene que emitir una URL de descarga y la clave tiene que
      descifrar el nombre del archivo.
-   - MediaFire: la API **y** la página de descarga. Un archivo retirado por
-     copyright sigue apareciendo como `ready` en la API, pero la página
-     redirige a `error.php`.
-   - Pixeldrain: su API de información.
+   - **MediaFire**: la API **y** la página de descarga. Los archivos retirados
+     por copyright siguen como `ready` en la API, pero la página redirige a
+     `error.php`.
+   - **Pixeldrain**: su API de información.
+   - **Torrents**: los recuentos de semillas de índices y trackers no son
+     fiables (entradas antiguas, e incluso uno mismo tras anunciarse). Domu pide
+     los pares a trackers públicos, descarta su propia IP y hace el handshake de
+     BitTorrent. Solo muestra el torrent si algún par confirma que lo tiene
+     completo.
+4. **Calidad.** Se leen los primeros 128 KB de cada archivo (descifrados si son
+   de MEGA): los nombres dentro de un ZIP o RAR y, si el audio es accesible, la
+   cabecera real (bitrate y CBR/VBR del MP3, bits y frecuencia del FLAC). «Ver
+   kbps» extrae el primer tema de un RAR comprimido, y «Ver contenido» pide la
+   lista de archivos de un torrent sin descargarlo. La interfaz indica de dónde
+   sale cada calidad: verificada, según el nombre, estimada por tamaño…
 
-   Los enlaces caídos no se muestran.
-4. **Calidad**: se descargan los primeros 128 KB del archivo (descifrados, en el
-   caso de MEGA) y se inspeccionan. En un ZIP o RAR se leen los nombres de dentro
-   (`.flac` o `.mp3`). Si el audio está almacenado sin comprimir, o es un archivo
-   suelto, se lee la cabecera real: bitrate y CBR/VBR del MP3, o bits y frecuencia
-   del FLAC (p. ej. 24-bit / 96 kHz). Si esto no es posible, se recurre al nombre,
-   al texto del post y, por último, al tamaño. La interfaz indica de cuál de estas
-   fuentes sale cada calidad.
-   - En un ZIP comprimido, los kbps salen solos: el trozo inicial se puede descomprimir.
-   - En un RAR comprimido hay que pulsar el botón **«Ver kbps»**. Descarga solo el
-     primer tema (unos pocos MB), lo extrae y lee su cabecera. En los MP3 VBR
-     muestra el bitrate medio (cabecera Xing/VBRI).
+## Configuración (`backend/.env`)
 
-## Buscador web recomendado: SearXNG local (gratis e ilimitado)
+| Variable        | Por defecto            | Uso |
+|-----------------|------------------------|-----|
+| `SEARXNG_URL`   | -                      | Instancia de SearXNG con `format=json`. Gratis y sin límites; recomendada |
+| `BRAVE_API_KEY` | -                      | [Brave Search API](https://brave.com/search/api/). Sin ella se hace scraping de Brave, que limita tras pocas búsquedas |
+| `DOWNLOAD_DIR`  | `~/Música/Domu`        | Carpeta de descargas por defecto. Se cambia desde Ajustes y nunca puede estar dentro del programa |
+| `HOST`          | `127.0.0.1`            | Interfaz de escucha |
+| `ALLOWED_HOSTS` | -                      | Nombres extra aceptados en la cabecera `Host`, separados por comas |
+| `PORT`          | `8787`                 | Puerto HTTP |
+| `DATA_DIR`      | `data`                 | Lista de blogs aprendidos y `settings.json` |
+| `STATIC_DIR`    | `../frontend/dist`     | Web compilada que sirve el backend |
 
-Brave sin clave bloquea tras unas pocas búsquedas. La solución gratuita es un
-SearXNG propio, que reparte cada consulta entre Google, Bing, DuckDuckGo, etc.
+## Seguridad
+
+La API puede explorar carpetas, crearlas y escribir archivos, así que está
+pensada para uso local:
+
+- **Solo escucha en `127.0.0.1`** por defecto.
+- **Sin CORS**: ninguna web de otro origen puede leer sus respuestas.
+- **Protección contra DNS rebinding**: se rechaza cualquier petición cuya
+  cabecera `Host` no sea `localhost`, `127.0.0.1`, `[::1]` o un nombre de
+  `ALLOWED_HOSTS`. Si abres la app a tu red con `HOST=0.0.0.0`, añade ahí el
+  nombre o la IP por los que accedes.
+- **Rutas saneadas**: los nombres de archivo remotos no pueden salir de la
+  carpeta de destino (`../`).
+
+## Tests y CI
 
 ```bash
-cd searxng && docker compose up -d      # queda en http://localhost:8888 (solo local)
+cd backend && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+cd frontend && npm run check && npm run build
 ```
 
-El backend lo detecta a través de `backend/.env` (`SEARXNG_URL=http://localhost:8888`).
-Si SearXNG responde, Brave no se usa. El contenedor se reinicia solo con Docker.
-Si no tienes `searxng/settings.yml`, créalo con este contenido
-(`secret_key` puede ser cualquier cadena aleatoria):
-
-```yaml
-use_default_settings: true
-server: { secret_key: "cambia-esto", limiter: false, image_proxy: false }
-search: { safe_search: 0, formats: [html, json] }
-```
-
-## Configuración (variables de entorno o `backend/.env`)
-
-| Variable        | Por defecto          | Uso |
-|-----------------|----------------------|-----|
-| `HOST`          | `127.0.0.1`          | Interfaz de escucha. Solo local por defecto: la API explora carpetas y escribe archivos |
-| `PORT`          | `8787`               | Puerto HTTP |
-| `DOWNLOAD_DIR`  | `~/Música/DownloadMusic` | Carpeta de descargas por defecto. Se puede cambiar desde la app y nunca puede estar dentro de la carpeta del programa |
-| `DATA_DIR`      | `data`               | Donde vive `blogs.txt` |
-| `STATIC_DIR`    | `../frontend/dist`   | Web compilada que sirve el backend |
-| `BRAVE_API_KEY` | —                    | [Brave Search API](https://brave.com/search/api/) (tiene capa gratuita). Recomendado |
-| `SEARXNG_URL`   | —                    | Instancia SearXNG propia con `format=json` activado |
-
-Sin `BRAVE_API_KEY`, se hace scraping del HTML de Brave. Si Brave limita las
-peticiones (HTTP 429), ese motor se pausa 10 minutos y la búsqueda sigue solo con
-los blogs conocidos. La interfaz lo avisa.
+Los tests de integración (`backend/src/itests.rs`) ejecutan el código real
+contra un servidor HTTP simulado (wiremock): MediaFire válido, bloqueado e
+inválido; MEGA borrado y una descarga completa que verifica, descifra y compara
+el archivo final byte a byte; Pixeldrain; el filtrado de torrents; y la API
+(cabecera `Host`, destinos prohibidos, explorador de carpetas).
+GitHub Actions ejecuta todo lo anterior en cada push y pull request
+(`.github/workflows/ci.yml`).
 
 ## API
 
-| Método | Ruta                  | Descripción |
-|--------|-----------------------|-------------|
-| GET    | `/api/search?q=`      | Búsqueda en streaming (Server-Sent Events: `status`, `warning`, `progress`, `result`, `done`) |
-| POST   | `/api/check`          | `{url}` → valida un enlace y devuelve su metadata y calidad |
-| POST   | `/api/probe`          | `{url}` → kbps exactos: descarga solo el primer tema del RAR/ZIP (máx. 40 MB) |
-| GET    | `/api/downloads`      | Cola de descargas con su progreso |
-| POST   | `/api/downloads`      | `{url, name?, dest?}` → encola una descarga (solo si el enlace es válido); `dest` elige otra carpeta |
-| DELETE | `/api/downloads/{id}` | Cancela una descarga activa o la quita de la lista |
-| POST   | `/api/downloads/{id}/open` | Abre la carpeta de la descarga en el gestor de archivos |
-| GET/PUT | `/api/settings`      | Carpeta de descargas por defecto (`{download_dir}`), guardada en `data/settings.json` |
-| GET    | `/api/fs?path=`       | Subcarpetas de una ruta (selector de carpetas) |
-| POST   | `/api/fs/mkdir`       | `{parent, name}` → crea una carpeta |
-
-## Tests
-
-```bash
-cd backend && cargo test
-cd frontend && npm run check
-```
+| Método  | Ruta                        | Descripción |
+|---------|-----------------------------|-------------|
+| GET     | `/api/search?q=&deep=`      | Búsqueda en streaming (SSE: `status`, `warning`, `discography`, `progress`, `result`, `done`) |
+| POST    | `/api/check`                | `{url}` → valida un enlace y devuelve metadatos y calidad |
+| POST    | `/api/probe`                | `{url}` → calidad exacta (primer tema de un RAR) o lista de archivos de un torrent |
+| GET     | `/api/downloads`            | Cola de descargas con su progreso |
+| POST    | `/api/downloads`            | `{url, name?, dest?}` → encola una descarga si el enlace es válido |
+| DELETE  | `/api/downloads/{id}`       | Cancela una descarga activa o la quita de la lista |
+| POST    | `/api/downloads/{id}/open`  | Abre su carpeta en el gestor de archivos |
+| GET/PUT | `/api/settings`             | Carpeta de descargas por defecto |
+| GET     | `/api/fs?path=`             | Subcarpetas de una ruta (selector de carpetas) |
+| POST    | `/api/fs/mkdir`             | `{parent, name}` → crea una carpeta |
