@@ -1,0 +1,128 @@
+@import '@fontsource-variable/geist';
+@import '@fontsource-variable/geist-mono';
+
+/*
+ * Design tokens. Zinc neutrals, one accent (emerald) used for primary
+ * actions and for the lossless tier. Radii: 8px controls, 12px surfaces.
+ */
+:root {
+  --bg: #f4f4f6;
+  --sidebar: #ffffff;
+  --surface: #ffffff;
+  --surface-2: #f0f0f3;
+  --border: #e3e3e8;
+  --border-strong: #d2d2d9;
+  --text: #17171c;
+  --text-2: #50505c;
+  --text-3: #74747f;
+  --accent: #2563eb;
+  --accent-strong: #1d4ed8;
+  --accent-soft: rgb(37 99 235 / 0.09);
+  --accent-ring: rgb(37 99 235 / 0.25);
+  --on-accent: #ffffff;
+  --danger: #dc2626;
+  --danger-soft: rgb(220 38 38 / 0.08);
+  --warn: #92400e;
+  --warn-soft: #fef6e7;
+  --shadow: 0 1px 2px rgb(23 23 28 / 0.06);
+  --r-sm: 8px;
+  --r-md: 14px;
+  --font: 'Geist Variable', ui-sans-serif, system-ui, sans-serif;
+  --mono: 'Geist Mono Variable', ui-monospace, 'SFMono-Regular', monospace;
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  color-scheme: light;
+  font-family: var(--font);
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Dark is the primary look (music-app dashboard), blue accent; light stays available. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d0d10;
+    --sidebar: #111115;
+    --surface: #16161b;
+    --surface-2: #1d1d23;
+    --border: #25252d;
+    --border-strong: #33333d;
+    --text: #f3f3f6;
+    --text-2: #a4a4b0;
+    --text-3: #7c7c88;
+    --accent: #3b82f6;
+    --accent-strong: #60a5fa;
+    --accent-soft: rgb(59 130 246 / 0.14);
+    --accent-ring: rgb(59 130 246 / 0.34);
+    --on-accent: #ffffff;
+    --danger: #f87171;
+    --danger-soft: rgb(248 113 113 / 0.1);
+    --warn: #fcd34d;
+    --warn-soft: rgb(252 211 77 / 0.08);
+    --shadow: 0 1px 2px rgb(0 0 0 / 0.45);
+    color-scheme: dark;
+  }
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100dvh; background: var(--bg); }
+a { color: inherit; }
+::selection { background: var(--accent-soft); }
+
+.mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+input[type='text'], input[type='search'], input:not([type]), select {
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  outline: none;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+input::placeholder { color: var(--text-3); }
+input:focus-visible, select:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); }
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background 0.15s, border-color 0.15s, transform 0.1s;
+}
+.btn:hover:not(:disabled) { background: var(--surface-2); border-color: var(--border-strong); }
+.btn:active:not(:disabled) { transform: translateY(1px); }
+.btn:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-ring); }
+.btn:disabled { opacity: 0.5; cursor: default; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.btn.primary:hover:not(:disabled) { background: var(--accent-strong); border-color: var(--accent-strong); }
+/* Row-level primary action: tinted at rest, solid on hover, so long lists stay calm. */
+.btn.soft { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
+.btn.soft:hover:not(:disabled) { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.btn.quiet { border-color: transparent; background: transparent; color: var(--text-2); }
+.btn.quiet:hover:not(:disabled) { background: var(--surface-2); color: var(--text); border-color: transparent; }
+.btn.icon { width: 32px; padding: 0; }
+
+.surface {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}

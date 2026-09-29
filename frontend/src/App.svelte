@@ -1,0 +1,475 @@
+<script lang="ts">
+  import { onMount } from 'svelte'
+  import ClockCounterClockwise from 'phosphor-svelte/lib/ClockCounterClockwiseIcon'
+  import MagnifyingGlass from 'phosphor-svelte/lib/MagnifyingGlassIcon'
+  import Warning from 'phosphor-svelte/lib/WarningIcon'
+  import { search } from './lib/api'
+  import CheckLink from './lib/CheckLink.svelte'
+  import DiscographyPanel from './lib/DiscographyPanel.svelte'
+  import DownloadsPanel from './lib/DownloadsPanel.svelte'
+  import { hostLabel } from './lib/format'
+  import FolderPicker from './lib/FolderPicker.svelte'
+  import HelpView from './lib/HelpView.svelte'
+  import { downloads } from './lib/downloads.svelte'
+  import NowBar from './lib/NowBar.svelte'
+  import { recents } from './lib/recents.svelte'
+  import ResultRow from './lib/ResultRow.svelte'
+  import Sidebar from './lib/Sidebar.svelte'
+  import type { Discography, Host, Progress, SearchResult, Tier, View } from './lib/types'
+
+  type Tab = 'all' | 'lossless' | 'lossy'
+  type Sort = 'quality' | 'relevance' | 'size'
+
+  let view = $state<View>('search')
+  let query = $state('')
+  let searchedFor = $state('')
+  let running = $state(false)
+  let status = $state('')
+  let warnings = $state<string[]>([])
+  let progress = $state<Progress | null>(null)
+  let results = $state<SearchResult[]>([])
+  let tab = $state<Tab>('all')
+  let sort = $state<Sort>('quality')
+  let hostFilter = $state<Set<Host>>(new Set())
+  let discography = $state<Discography | null>(null)
+  let albumFilter = $state<string | null>(null)
+  let deep = $state(loadDeep())
+  let stop: (() => void) | null = null
+  let searchInput = $state<HTMLInputElement>()
+
+  const examples = ['Ramones', 'Cock Sparrer', 'Perkele', 'The Clash']
+
+  function loadDeep(): boolean {
+    try {
+      return localStorage.getItem('deep') !== '0'
+    } catch {
+      return true
+    }
+  }
+
+  $effect(() => {
+    try {
+      localStorage.setItem('deep', deep ? '1' : '0')
+    } catch {
+      // Private mode: the toggle just won't be remembered.
+    }
+  })
+
+  const tierRank: Record<Tier, number> = { lossless: 0, lossy: 1, unknown: 2 }
+  const sourceRank = { stream: 0, files: 1, filename: 2, page: 3, size: 4, none: 5 }
+
+  const counts = $derived({
+    all: results.length,
+    lossless: results.filter((r) => r.quality.tier === 'lossless').length,
+    lossy: results.filter((r) => r.quality.tier === 'lossy').length,
+  })
+  const hosts = $derived([...new Set(results.map((r) => r.host))])
+  const coverOf = $derived(new Map((discography?.albums ?? []).map((a) => [a.title, a.id])))
+
+  const visible = $derived.by(() => {
+    const list = results.filter(
+      (r) =>
+        (tab === 'all' || r.quality.tier === tab) &&
+        (hostFilter.size === 0 || hostFilter.has(r.host)) &&
+        (albumFilter === null || r.album_match === albumFilter),
+    )
+    const byQuality = (a: SearchResult, b: SearchResult) =>
+      tierRank[a.quality.tier] - tierRank[b.quality.tier] ||
+      (b.quality.bits ?? 0) - (a.quality.bits ?? 0) ||
+      (b.quality.bitrate ?? 0) - (a.quality.bitrate ?? 0) ||
+      sourceRank[a.quality.source] - sourceRank[b.quality.source]
+    return list.sort((a, b) => {
+      if (sort === 'size') return b.size - a.size
+      if (sort === 'relevance') return b.score - a.score || byQuality(a, b)
+      return byQuality(a, b) || b.score - a.score || a.album.localeCompare(b.album)
+    })
+  })
+
+  const checkedPct = $derived(progress && progress.links_found ? (progress.links_checked / progress.links_found) * 100 : 0)
+
+  function run(e?: SubmitEvent) {
+    e?.preventDefault()
+    const q = query.trim()
+    if (!q) return
+    stop?.()
+    view = 'search'
+    results = []
+    warnings = []
+    progress = null
+    discography = null
+    albumFilter = null
+    searchedFor = q
+    recents.add(q)
+    history.replaceState(null, '', `?q=${encodeURIComponent(q)}`)
+    running = true
+    status = 'Iniciando búsqueda…'
+    stop = search(
+      q,
+      deep,
+      (ev) => {
+        switch (ev.type) {
+          case 'status':
+            status = ev.message
+            break
+          case 'warning':
+            warnings = [...warnings, ev.message]
+            break
+          case 'discography':
+            discography = ev.discography
+            break
+          case 'progress':
+            progress = ev
+            break
+          case 'result':
+            results.push(ev.result)
+            break
+          case 'done':
+            progress = ev
+            running = false
+            status = ''
+            break
+        }
+      },
+      () => {
+        if (running) status = 'Se perdió la conexión con el servidor.'
+        running = false
+      },
+    )
+  }
+
+  function searchFor(name: string) {
+    query = name
+    run()
+  }
+
+  onMount(() => {
+    downloads.loadSettings()
+    const q = new URLSearchParams(location.search).get('q')
+    if (q) searchFor(q)
+    else searchInput?.focus()
+  })
+
+  function cancel() {
+    stop?.()
+    running = false
+    status = 'Búsqueda detenida.'
+  }
+
+  function toggleHost(h: Host) {
+    const next = new Set(hostFilter)
+    if (next.has(h)) next.delete(h)
+    else next.add(h)
+    hostFilter = next
+  }
+</script>
+
+<div class="app">
+  <Sidebar bind:view />
+
+  <main>
+    <form class="search" onsubmit={run} role="search">
+      <div class="field">
+        <MagnifyingGlass size={17} />
+        <input
+          bind:this={searchInput}
+          bind:value={query}
+          type="search"
+          placeholder="Busca un grupo o artista"
+          aria-label="Grupo o artista"
+          autocomplete="off" />
+      </div>
+      <label class="switch" title="Discografía de MusicBrainz, una búsqueda por disco y torrents. Tarda en torno a un minuto.">
+        <input type="checkbox" bind:checked={deep} disabled={running} />
+        <span class="knob" aria-hidden="true"></span>
+        Profunda
+      </label>
+      {#if running}
+        <button type="button" class="btn" onclick={cancel}>Detener</button>
+      {:else}
+        <button class="btn primary" disabled={!query.trim()}>Buscar</button>
+      {/if}
+    </form>
+    {#if running}
+      <div class="progress" aria-hidden="true"><span style:width="{Math.max(checkedPct, 4)}%"></span></div>
+    {/if}
+
+    {#if view === 'downloads'}
+      <div class="page"><h1 class="page-title">Descargas</h1><DownloadsPanel /></div>
+    {:else if view === 'check'}
+      <div class="page narrow"><h1 class="page-title">Comprobar un enlace</h1><CheckLink /></div>
+    {:else if view === 'help'}
+      <HelpView />
+    {:else if searchedFor}
+      <section class="artist">
+        <div class="artist-head">
+          <h1>{discography?.artist ?? searchedFor}</h1>
+          {#if discography?.disambiguation}<p class="dis">{discography.disambiguation}</p>{/if}
+          {#if status}<p class="status" class:live={running}>{status}</p>{/if}
+        </div>
+        {#if progress}
+          <dl class="stats">
+            <div><dt>Páginas</dt><dd class="mono">{progress.pages_done}<span>/{progress.pages_total}</span></dd></div>
+            <div><dt>Comprobados</dt><dd class="mono">{progress.links_checked}<span>/{progress.links_found}</span></dd></div>
+            <div><dt>Disponibles</dt><dd class="mono ok">{progress.links_valid}</dd></div>
+            <div><dt>Caídos, ocultos</dt><dd class="mono">{progress.links_dead}</dd></div>
+          </dl>
+        {/if}
+      </section>
+      {#each warnings as w}
+        <p class="notice"><Warning size={16} weight="bold" /><span>{w}</span></p>
+      {/each}
+
+      {#if discography && discography.albums.length}
+        <DiscographyPanel {discography} {results} bind:selected={albumFilter} />
+      {/if}
+
+      <section class="tracks">
+        <header>
+          <h2>
+            Enlaces disponibles
+            {#if albumFilter}<button class="filter-tag" onclick={() => (albumFilter = null)}>{albumFilter} <span aria-hidden="true">×</span></button>{/if}
+          </h2>
+          <div class="toolbar">
+            <div class="segmented" role="tablist" aria-label="Calidad">
+              <button role="tab" aria-selected={tab === 'all'} class:on={tab === 'all'} onclick={() => (tab = 'all')}>
+                Todas <span class="mono">{counts.all}</span>
+              </button>
+              <button role="tab" aria-selected={tab === 'lossless'} class:on={tab === 'lossless'} onclick={() => (tab = 'lossless')}>
+                Lossless <span class="mono">{counts.lossless}</span>
+              </button>
+              <button role="tab" aria-selected={tab === 'lossy'} class:on={tab === 'lossy'} onclick={() => (tab = 'lossy')}>
+                MP3 <span class="mono">{counts.lossy}</span>
+              </button>
+            </div>
+            {#each hosts as h (h)}
+              <button class="chip" class:on={hostFilter.has(h)} aria-pressed={hostFilter.has(h)} onclick={() => toggleHost(h)}>
+                {hostLabel[h]}
+              </button>
+            {/each}
+            <select bind:value={sort} aria-label="Ordenar resultados">
+              <option value="quality">Mejor calidad</option>
+              <option value="relevance">Relevancia</option>
+              <option value="size">Tamaño</option>
+            </select>
+          </div>
+        </header>
+
+        {#if visible.length}
+          <div class="cols" aria-hidden="true">
+            <span>#</span><span></span><span>Disco y calidad</span><span>Fuente</span><span class="r">Tamaño</span><span></span>
+          </div>
+          <div class="list">
+            {#each visible as r, i (r.id)}
+              <ResultRow result={r} index={i + 1} coverId={r.album_match ? coverOf.get(r.album_match) : null} />
+            {/each}
+          </div>
+        {:else if running}
+          <div class="list">
+            {#each [0, 1, 2, 3, 4] as i (i)}
+              <div class="skeleton" style:--d="{i * 90}ms">
+                <span class="b sq"></span><span class="b w2"></span><span class="b w3"></span><span class="b w4"></span>
+              </div>
+            {/each}
+          </div>
+        {:else}
+          <div class="empty">
+            {#if results.length}
+              <p class="big">Ningún resultado con estos filtros.</p>
+              <p>Cambia la calidad, la fuente o el disco seleccionado.</p>
+            {:else}
+              <p class="big">No hay enlaces disponibles para «{searchedFor}».</p>
+              <p>Prueba otra grafía del nombre, activa la búsqueda profunda o comprueba un enlace concreto.</p>
+            {/if}
+          </div>
+        {/if}
+      </section>
+    {:else}
+      <section class="intro">
+        <h1>Encuentra tu próximo disco.</h1>
+        <p>Rastreamos blogs, la web y torrents, y solo te enseñamos lo que sigue disponible, en FLAC o MP3.</p>
+        <div class="examples">
+          {#each examples as name (name)}
+            <button class="chip" onclick={() => searchFor(name)}>{name}</button>
+          {/each}
+        </div>
+      </section>
+    {/if}
+  </main>
+
+  <aside class="right">
+    <DownloadsPanel limit={4} onmore={() => (view = 'downloads')} />
+    <section class="surface recents">
+      <h2><ClockCounterClockwise size={15} /> Búsquedas recientes</h2>
+      {#if recents.items.length}
+        <ul>
+          {#each recents.items as name (name)}
+            <li>
+              <button onclick={() => searchFor(name)}>
+                <span class="avatar" aria-hidden="true">{name.trim().charAt(0).toUpperCase()}</span>
+                <span class="rname">{name}</span>
+              </button>
+            </li>
+          {/each}
+        </ul>
+      {:else}
+        <p class="muted">Tus búsquedas aparecerán aquí.</p>
+      {/if}
+    </section>
+  </aside>
+</div>
+
+<NowBar onopen={() => (view = 'downloads')} />
+<FolderPicker />
+
+<style>
+  .app {
+    display: grid;
+    grid-template-columns: 232px minmax(0, 1fr) 300px;
+    min-height: 100dvh;
+  }
+  main { min-width: 0; padding: 20px 32px 120px; }
+  .right {
+    position: sticky;
+    top: 0;
+    height: 100dvh;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 20px 20px 110px;
+    border-left: 1px solid var(--border);
+    background: var(--sidebar);
+  }
+  .right :global(.surface) { box-shadow: none; }
+
+  .search { display: flex; align-items: center; gap: 14px; }
+  .field { position: relative; flex: 1; max-width: 560px; display: flex; align-items: center; }
+  .field :global(svg) { position: absolute; left: 16px; color: var(--text-3); pointer-events: none; }
+  .field input { width: 100%; height: 42px; padding: 0 16px 0 44px; font-size: 14px; border-radius: 999px; background: var(--surface); }
+  .search .btn { height: 38px; padding: 0 18px; }
+
+  .switch { position: relative; display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); cursor: pointer; user-select: none; white-space: nowrap; }
+  .switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  .knob { position: relative; width: 32px; height: 19px; border-radius: 99px; background: var(--border-strong); transition: background 0.2s var(--ease); }
+  .knob::after { content: ''; position: absolute; top: 2px; left: 2px; width: 15px; height: 15px; border-radius: 50%; background: #fff; box-shadow: var(--shadow); transition: transform 0.2s var(--ease); }
+  .switch input:checked + .knob { background: var(--accent); }
+  .switch input:checked + .knob::after { transform: translateX(13px); }
+  .switch input:focus-visible + .knob { box-shadow: 0 0 0 3px var(--accent-ring); }
+  .switch input:disabled + .knob { opacity: 0.5; }
+
+  .progress { height: 2px; margin-top: 14px; border-radius: 99px; background: var(--surface-2); overflow: hidden; }
+  .progress span { display: block; height: 100%; background: var(--accent); transition: width 0.5s var(--ease); }
+
+  .artist {
+    margin: 22px 0 24px;
+    padding: 26px 28px;
+    border-radius: var(--r-md);
+    border: 1px solid var(--border);
+    background:
+      radial-gradient(120% 140% at 100% 0%, var(--accent-soft), transparent 55%),
+      var(--surface);
+  }
+  .artist-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 16px; }
+  .artist h1 { margin: 0; font-size: 32px; font-weight: 700; letter-spacing: -0.03em; line-height: 1.1; text-transform: capitalize; }
+  .dis { margin: 0; font-size: 13px; color: var(--text-2); }
+  .status { flex-basis: 100%; margin: 4px 0 0; font-size: 13px; color: var(--text-3); }
+  .status.live::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 8px; border-radius: 50%; background: var(--accent); vertical-align: middle; animation: pulse 1.4s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: 0.25; } }
+  .stats { display: grid; grid-template-columns: repeat(4, max-content); gap: 8px 40px; margin: 20px 0 0; }
+  .stats div { display: flex; flex-direction: column; gap: 2px; }
+  dt { font-size: 12px; color: var(--text-3); }
+  dd { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -0.01em; }
+  dd span { color: var(--text-3); font-size: 13px; font-weight: 400; }
+  dd.ok { color: var(--accent); }
+
+  .notice { display: flex; gap: 10px; align-items: flex-start; margin: -8px 0 20px; padding: 10px 12px; border-radius: var(--r-sm); background: var(--warn-soft); color: var(--warn); font-size: 13px; }
+  .notice :global(svg) { flex: none; margin-top: 1px; }
+
+  .tracks header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 10px; }
+  .tracks h2 { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 18px; font-weight: 650; letter-spacing: -0.01em; }
+  .filter-tag { display: inline-flex; gap: 6px; align-items: center; height: 26px; padding: 0 10px; border: none; border-radius: 99px; background: var(--accent-soft); color: var(--accent); font: inherit; font-size: 12.5px; font-weight: 550; cursor: pointer; }
+  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .segmented { display: inline-flex; padding: 2px; gap: 2px; border-radius: var(--r-sm); background: var(--surface-2); border: 1px solid var(--border); margin-right: 4px; }
+  .segmented button { border: none; background: none; font: inherit; font-size: 12.5px; font-weight: 500; color: var(--text-2); padding: 4px 11px; border-radius: 6px; cursor: pointer; }
+  .segmented button span { margin-left: 4px; color: var(--text-3); font-size: 11.5px; }
+  .segmented button.on { background: var(--accent); color: var(--on-accent); }
+  .segmented button.on span { color: inherit; opacity: 0.8; }
+  .chip { height: 30px; padding: 0 12px; border-radius: 99px; border: 1px solid var(--border); background: var(--surface); color: var(--text-2); font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer; transition: border-color 0.15s, color 0.15s, background 0.15s; }
+  .chip:hover { border-color: var(--border-strong); color: var(--text); }
+  .chip.on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+  select { height: 30px; padding: 0 8px; font-size: 12.5px; }
+
+  .cols {
+    display: grid;
+    grid-template-columns: 28px 48px minmax(0, 1fr) 136px 76px 174px;
+    column-gap: 16px;
+    padding: 6px 12px 8px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 6px;
+    font-size: 11.5px;
+    color: var(--text-3);
+  }
+  .cols span:first-child { text-align: right; }
+  .cols .r { text-align: right; }
+  .list { display: flex; flex-direction: column; gap: 2px; }
+
+  .skeleton { display: grid; grid-template-columns: 48px minmax(0, 1fr) 150px 76px; align-items: center; gap: 16px; padding: 10px 12px 10px 56px; }
+  .b { height: 10px; border-radius: 4px; background: var(--surface-2); animation: shimmer 1.4s ease-in-out infinite; animation-delay: var(--d); }
+  .b.sq { width: 48px; height: 48px; border-radius: 10px; }
+  .w2 { width: 60%; }
+  .w3 { width: 90px; }
+  .w4 { width: 50px; justify-self: end; }
+  @keyframes shimmer { 50% { opacity: 0.45; } }
+
+  .empty { padding: 40px 4px; color: var(--text-3); font-size: 13.5px; max-width: 60ch; }
+  .empty p { margin: 4px 0; }
+  .empty .big { color: var(--text); font-size: 15px; font-weight: 550; }
+
+  .intro {
+    margin-top: 28px;
+    padding: 56px 40px;
+    border-radius: var(--r-md);
+    border: 1px solid var(--border);
+    background:
+      radial-gradient(90% 120% at 0% 0%, var(--accent-soft), transparent 60%),
+      var(--surface);
+  }
+  .intro h1 { margin: 0; font-size: 36px; line-height: 1.1; letter-spacing: -0.03em; font-weight: 700; }
+  .intro p { margin: 12px 0 0; font-size: 15.5px; line-height: 1.6; color: var(--text-2); max-width: 52ch; }
+  .examples { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 26px; }
+
+  .page { padding-top: 24px; max-width: 900px; }
+  .page.narrow { max-width: 520px; }
+  .page-title { margin: 0 0 16px; font-size: 26px; font-weight: 650; letter-spacing: -0.02em; }
+
+  .recents { padding: 14px 16px; }
+  .recents h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 13px; font-weight: 600; }
+  .recents h2 :global(svg) { color: var(--text-3); }
+  .recents ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+  .recents button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 6px; border: none; border-radius: var(--r-sm); background: none; font: inherit; color: var(--text); text-align: left; cursor: pointer; }
+  .recents button:hover { background: var(--surface-2); }
+  .avatar { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-weight: 650; font-size: 13px; }
+  .rname { font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-transform: capitalize; }
+  .muted { margin: 0; font-size: 12.5px; color: var(--text-3); }
+
+  @media (max-width: 1280px) {
+    .app { grid-template-columns: 220px minmax(0, 1fr); }
+    .right { display: none; }
+  }
+  @media (max-width: 900px) {
+    .cols { display: none; }
+    .stats { grid-template-columns: repeat(2, max-content); }
+  }
+  @media (max-width: 760px) {
+    .app { grid-template-columns: minmax(0, 1fr); }
+    .app > :global(.sidebar) { display: none; }
+    main { padding: 16px 16px 140px; }
+    .search { flex-wrap: wrap; }
+    .field { flex-basis: 100%; max-width: none; }
+    .search .btn { flex: 1; }
+    .artist { padding: 20px; }
+    .artist h1 { font-size: 26px; }
+    .intro { padding: 32px 22px; }
+    .intro h1 { font-size: 28px; }
+  }
+</style>

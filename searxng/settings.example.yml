@@ -1,0 +1,23 @@
+use_default_settings: true
+
+server:
+  secret_key: "CAMBIA-ESTO-por-una-cadena-aleatoria"
+  # Solo lo usa el backend en local; el limitador bloquearía sus ráfagas.
+  limiter: false
+  image_proxy: false
+
+search:
+  safe_search: 0
+  formats:
+    - html
+    - json
+
+# Motores de torrents para la búsqueda de discos (algunos vienen desactivados).
+engines:
+  # 1337x y btdigg bloquean (Cloudflare/timeout) y solo ralentizan las consultas.
+  - name: piratebay
+    disabled: false
+  - name: bt4g
+    disabled: false
+  - name: wikicommons.files
+    disabled: true

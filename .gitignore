@@ -1,0 +1,10 @@
+backend/target/
+backend/descargas/
+backend/data/settings.json
+frontend/node_modules/
+frontend/dist/
+.env
+searxng/settings.yml
+backend/.env
+# Learned at runtime from searches; the committed seed is blogs.seed.txt.
+backend/data/blogs.txt
