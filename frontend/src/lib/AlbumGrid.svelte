@@ -3,11 +3,13 @@
   import Cover from './Cover.svelte'
   import type { Album } from './types'
 
+  /** `filtering`: stats are already narrowed by the filter bar. */
   let {
     albums,
     stats,
+    filtering = false,
     onopen,
-  }: { albums: Album[]; stats: Map<string, AlbumStats>; onopen: (a: Album) => void } = $props()
+  }: { albums: Album[]; stats: Map<string, AlbumStats>; filtering?: boolean; onopen: (a: Album) => void } = $props()
 
   const groupLabel: Record<AlbumGroup, string> = { studio: 'Estudio', live: 'Directos', compilation: 'Recopilatorios' }
   let group = $state<AlbumGroup>('studio')
@@ -54,13 +56,15 @@
       {/each}
     </div>
   {:else}
-    <p class="none">Todavía no hay enlaces para ningún disco de este tipo.</p>
+    <p class="none">
+      {filtering ? 'Ningún disco de este tipo tiene enlaces con estos filtros.' : 'Todavía no hay enlaces para ningún disco de este tipo.'}
+    </p>
   {/if}
 
   {#if missing.length}
     <div class="missing">
       <button class="toggle" onclick={() => (showMissing = !showMissing)} aria-expanded={showMissing}>
-        {showMissing ? 'Ocultar' : 'Ver'} los {missing.length} discos sin enlaces
+        {showMissing ? 'Ocultar' : 'Ver'} los {missing.length} discos sin enlaces{filtering ? ' con estos filtros' : ''}
       </button>
       {#if showMissing}
         <ul>

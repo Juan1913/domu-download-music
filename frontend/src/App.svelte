@@ -13,6 +13,8 @@
   import { downloads } from './lib/downloads.svelte'
   import DownloadsPanel from './lib/DownloadsPanel.svelte'
   import DownloadsView from './lib/DownloadsView.svelte'
+  import FilterBar from './lib/FilterBar.svelte'
+  import { filters } from './lib/filters.svelte'
   import { hostLabel } from './lib/format'
   import FolderPicker from './lib/FolderPicker.svelte'
   import HelpView from './lib/HelpView.svelte'
@@ -26,9 +28,8 @@
   import SettingsView from './lib/SettingsView.svelte'
   import Sidebar from './lib/Sidebar.svelte'
   import Toaster from './lib/Toaster.svelte'
-  import type { Album, Discography, Host, Progress, SearchResult, View } from './lib/types'
+  import type { Album, Discography, Progress, SearchResult, View } from './lib/types'
 
-  type Tab = 'all' | 'lossless' | 'lossy'
   /** "albums": discography grid; "all": every link in one filterable list. */
   type Mode = 'albums' | 'all'
 
@@ -43,9 +44,7 @@
   let discography = $state<Discography | null>(null)
   let selectedAlbum = $state<Album | null>(null)
   let mode = $state<Mode>('albums')
-  let tab = $state<Tab>('all')
   let sort = $state<Sort>('quality')
-  let hostFilter = $state<Set<Host>>(new Set())
   let connectionLost = $state(false)
   let stop: (() => void) | null = null
   let searchInput = $state<HTMLInputElement>()
@@ -59,42 +58,41 @@
     document.title = where ? `${where} - Domu` : 'Domu'
   })
 
-  const stats = $derived(albumStats(results))
+  /** Results that pass the filters (format, quality, source, verified). */
+  const matching = $derived(results.filter(filters.matches))
+  /** Per-album link counts: `allStats` for the artist summary, `stats` for the filtered grid. */
+  const allStats = $derived(albumStats(results))
+  const stats = $derived(albumStats(matching))
   const hasDiscography = $derived(!!discography && discography.albums.length > 0)
-  const albumsFound = $derived((discography?.albums ?? []).filter((a) => stats.has(a.title)).length)
+  const albumsFound = $derived((discography?.albums ?? []).filter((a) => allStats.has(a.title)).length)
   const coverOf = $derived(new Map((discography?.albums ?? []).map((a) => [a.title, a.id])))
 
   /** Hero art: first studio album with links, else the first album at all. */
   const heroCover = $derived.by(() => {
     const albums = discography?.albums ?? []
-    return (albums.find((a) => groupOf(a) === 'studio' && stats.has(a.title)) ?? albums[0])?.id ?? null
+    return (albums.find((a) => groupOf(a) === 'studio' && allStats.has(a.title)) ?? albums[0])?.id ?? null
   })
   $effect(() => {
     if (searchedFor && heroCover) recents.setCover(searchedFor, heroCover)
   })
 
-  /** Counts follow the current scope: the open album, or the whole artist. */
+  /** Links in view: the open album's, or the whole artist's. Filters narrow it further. */
   const scoped = $derived(selectedAlbum ? results.filter((r) => r.album_match === selectedAlbum!.title) : results)
   const counts = $derived({
-    all: scoped.length,
-    lossless: scoped.filter((r) => r.quality.tier === 'lossless').length,
-    lossy: scoped.filter((r) => r.quality.tier === 'lossy').length,
-    torrents: scoped.filter((r) => r.host === 'torrent').length,
+    all: results.length,
+    lossless: results.filter((r) => r.quality.tier === 'lossless').length,
+    lossy: results.filter((r) => r.quality.tier === 'lossy').length,
+    torrents: results.filter((r) => r.host === 'torrent').length,
   })
-  const hosts = $derived([...new Set(scoped.map((r) => r.host))])
 
-  const filtered = $derived(
-    results.filter(
-      (r) =>
-        (tab === 'all' || r.quality.tier === tab) &&
-        (hostFilter.size === 0 || hostFilter.has(r.host)) &&
-        (!selectedAlbum || r.album_match === selectedAlbum.title),
-    ),
-  )
+  const filtered = $derived(scoped.filter(filters.matches))
   const groups = $derived(groupMirrors(sortResults(filtered, sort)))
   /** Links that belong to no album: full discographies, tributes, compilations. */
-  const others = $derived(groupMirrors(sortResults(results.filter((r) => !r.album_match), 'quality')))
-  const best = $derived(selectedAlbum ? (sortResults(scoped, 'quality')[0] ?? null) : null)
+  const others = $derived(groupMirrors(sortResults(matching.filter((r) => !r.album_match), 'quality')))
+  /** Best copy of the open album, within the filters when any match. */
+  const best = $derived(
+    selectedAlbum ? (sortResults(filtered, 'quality')[0] ?? sortResults(scoped, 'quality')[0] ?? null) : null,
+  )
 
   const checkedPct = $derived(progress && progress.links_found ? (progress.links_checked / progress.links_found) * 100 : 0)
 
@@ -160,8 +158,6 @@
 
   async function openAlbum(a: Album | null) {
     selectedAlbum = a
-    tab = 'all'
-    hostFilter = new Set()
     await tick()
     mainEl?.scrollIntoView({ block: 'start' })
     window.scrollTo({ top: 0 })
@@ -195,41 +191,11 @@
     }
   }
 
-  function toggleHost(h: Host) {
-    const next = new Set(hostFilter)
-    if (next.has(h)) next.delete(h)
-    else next.add(h)
-    hostFilter = next
-  }
 </script>
 
 <svelte:window onkeydown={onKey} />
 
 <a class="skip" href="#contenido">Saltar al contenido</a>
-
-{#snippet toolbar()}
-  <div class="toolbar">
-    <div class="segmented" role="tablist" aria-label="Calidad">
-      <button role="tab" aria-selected={tab === 'all'} class:on={tab === 'all'} onclick={() => (tab = 'all')}>Todas</button>
-      <button role="tab" aria-selected={tab === 'lossless'} class:on={tab === 'lossless'} onclick={() => (tab = 'lossless')}>
-        Lossless <span class="mono">{counts.lossless}</span>
-      </button>
-      <button role="tab" aria-selected={tab === 'lossy'} class:on={tab === 'lossy'} onclick={() => (tab = 'lossy')}>
-        MP3 <span class="mono">{counts.lossy}</span>
-      </button>
-    </div>
-    {#each hosts as h (h)}
-      <button class="chip" class:on={hostFilter.has(h)} aria-pressed={hostFilter.has(h)} onclick={() => toggleHost(h)}>
-        {hostLabel[h]}
-      </button>
-    {/each}
-    <select bind:value={sort} aria-label="Ordenar resultados">
-      <option value="quality">Mejor calidad</option>
-      <option value="relevance">Relevancia</option>
-      <option value="size">Tamaño</option>
-    </select>
-  </div>
-{/snippet}
 
 {#snippet linkList(list: Group[])}
   <div class="cols" aria-hidden="true">
@@ -305,12 +271,20 @@
         <AlbumHeader
           album={selectedAlbum}
           artist={discography?.artist ?? searchedFor}
-          stats={stats.get(selectedAlbum.title)}
+          stats={allStats.get(selectedAlbum.title)}
           {best}
           onback={() => openAlbum(null)} />
         <section class="tracks">
-          <header><h2>Enlaces del disco</h2>{@render toolbar()}</header>
-          {#if groups.length}{@render linkList(groups)}{:else}<p class="empty">Ningún enlace con estos filtros.</p>{/if}
+          <header><h2>Enlaces del disco</h2></header>
+          <FilterBar scope={scoped} shown={filtered.length} bind:sort />
+          {#if groups.length}
+            {@render linkList(groups)}
+          {:else}
+            <div class="empty">
+              <p class="big">Este disco no tiene enlaces con estos filtros.</p>
+              <button class="more" onclick={() => filters.reset()}>Quitar filtros</button>
+            </div>
+          {/if}
         </section>
       {:else}
         <ArtistHero
@@ -342,7 +316,8 @@
         {/if}
 
         {#if hasDiscography && mode === 'albums'}
-          <AlbumGrid albums={discography!.albums} {stats} onopen={openAlbum} />
+          <FilterBar scope={results} shown={matching.length} bind:sort showSort={false} />
+          <AlbumGrid albums={discography!.albums} {stats} filtering={filters.active > 0} onopen={openAlbum} />
           {#if others.length}
             <section class="tracks">
               <header>
@@ -358,7 +333,8 @@
           {/if}
         {:else}
           <section class="tracks">
-            <header><h2>Enlaces disponibles</h2>{@render toolbar()}</header>
+            <header><h2>Enlaces disponibles</h2></header>
+            <FilterBar scope={scoped} shown={filtered.length} bind:sort />
             {#if groups.length}
               {@render linkList(groups)}
             {:else if running}
@@ -367,7 +343,8 @@
               <div class="empty">
                 {#if results.length}
                   <p class="big">Ningún resultado con estos filtros.</p>
-                  <p>Cambia la calidad o la fuente.</p>
+                  <p>Prueba con otro formato o una calidad mínima más baja.</p>
+                  <button class="more" onclick={() => filters.reset()}>Quitar filtros</button>
                 {:else}
                   <p class="big">No hay enlaces disponibles para «{searchedFor}».</p>
                   <p>Prueba otra grafía del nombre, activa la búsqueda profunda o comprueba un enlace concreto.</p>
@@ -496,16 +473,8 @@
   .count { font-size: 13px; font-weight: 500; color: var(--text-3); }
   .more { margin-top: 12px; padding: 0; border: none; background: none; font: inherit; font-size: 13px; font-weight: 600; color: var(--accent); cursor: pointer; }
   .more:hover { text-decoration: underline; text-underline-offset: 3px; }
-  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-  .segmented { display: inline-flex; padding: 2px; gap: 2px; border-radius: var(--r-sm); background: var(--surface-2); border: 1px solid var(--border); margin-right: 4px; }
-  .segmented button { border: none; background: none; font: inherit; font-size: 12.5px; font-weight: 500; color: var(--text-2); padding: 4px 11px; border-radius: 6px; cursor: pointer; }
-  .segmented button span { margin-left: 4px; color: var(--text-3); font-size: 11.5px; }
-  .segmented button.on { background: var(--accent); color: var(--on-accent); }
-  .segmented button.on span { color: inherit; opacity: 0.8; }
   .chip { height: 30px; padding: 0 12px; border-radius: 99px; border: 1px solid var(--border); background: var(--surface); color: var(--text-2); font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer; transition: border-color 0.15s, color 0.15s, background 0.15s; }
   .chip:hover { border-color: var(--border-strong); color: var(--text); }
-  .chip.on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
-  select { height: 30px; padding: 0 8px; font-size: 12.5px; }
 
   .cols {
     display: grid;
