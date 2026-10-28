@@ -1,4 +1,4 @@
-export type Host = 'mega' | 'mediafire' | 'pixeldrain' | 'torrent'
+export type Host = 'mega' | 'mediafire' | 'pixeldrain' | 'torrent' | 'gdrive' | 'archive'
 export type Tier = 'lossless' | 'lossy' | 'unknown'
 export type QualitySource = 'stream' | 'files' | 'filename' | 'page' | 'size' | 'none'
 

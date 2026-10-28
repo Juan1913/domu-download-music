@@ -34,7 +34,10 @@ caliente en http://localhost:5173.
    **búsqueda profunda** se trae además la discografía de MusicBrainz y se busca
    disco por disco, en la web y en torrents.
 2. **Extracción.** Enlaces de MEGA (formatos nuevo y antiguo, archivos y
-   carpetas), MediaFire, Pixeldrain y magnets. El título del disco sale del texto
+   carpetas), MediaFire, Google Drive (archivos y carpetas), Pixeldrain,
+   Internet Archive y magnets. En paralelo se buscan torrents y los ítems del
+   [Internet Archive](https://archive.org) acreditados al artista: legales, a
+   menudo en FLAC, y cada formato del ítem (FLAC, MP3) se ofrece por separado. El título del disco sale del texto
    que rodea al enlace. En posts que no tratan del grupo (recopilatorios,
    versiones) solo cuentan los enlaces cuya etiqueta nombra al grupo.
 3. **Verificación.** Nada se muestra sin comprobarlo:
@@ -44,6 +47,11 @@ caliente en http://localhost:5173.
      por copyright siguen como `ready` en la API, pero la página redirige a
      `error.php`.
    - **Pixeldrain**: su API de información.
+   - **Google Drive**: se pide el primer byte del archivo, que solo se sirve
+     si es público y no superó su cuota diaria. En las carpetas se lista su
+     contenido (con subcarpetas) y se prueba un archivo de verdad.
+   - **Internet Archive**: los metadatos del ítem; se descartan los de solo
+     préstamo.
    - **Torrents**: los recuentos de semillas de índices y trackers no son
      fiables (entradas antiguas, e incluso uno mismo tras anunciarse). Domu pide
      los pares a trackers públicos, descarta su propia IP y hace el handshake de

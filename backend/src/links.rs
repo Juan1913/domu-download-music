@@ -30,12 +30,29 @@ impl ParsedLink {
             (Host::Mediafire, LinkKind::Folder) => format!("https://www.mediafire.com/folder/{}", self.id),
             (Host::Pixeldrain, LinkKind::File) => format!("https://pixeldrain.com/u/{}", self.id),
             (Host::Pixeldrain, LinkKind::Folder) => format!("https://pixeldrain.com/l/{}", self.id),
+            // `key` is Drive's resourcekey, required by older shared links.
+            (Host::Gdrive, kind) => {
+                let base = if kind == LinkKind::File {
+                    format!("https://drive.google.com/file/d/{}/view", self.id)
+                } else {
+                    format!("https://drive.google.com/drive/folders/{}", self.id)
+                };
+                match &self.key {
+                    Some(rk) => format!("{base}?resourcekey={rk}"),
+                    None => base,
+                }
+            }
+            // `key` picks the format set of an Internet Archive item: "flac" or "mp3".
+            (Host::Archive, _) => match &self.key {
+                Some(tier) => format!("https://archive.org/details/{}#{tier}", self.id),
+                None => format!("https://archive.org/details/{}", self.id),
+            },
         }
     }
 }
 
 static CANDIDATE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?i)https?://(?:www\.)?(?:mega(?:\.co)?\.nz|mediafire\.com|pixeldrain\.com)/[^\s"'<>\\)\]]+"#)
+    Regex::new(r#"(?i)https?://(?:www\.)?(?:mega(?:\.co)?\.nz|mediafire\.com|pixeldrain\.com|drive\.google\.com|docs\.google\.com|drive\.usercontent\.google\.com|archive\.org)/[^\s"'<>\\)\]]+"#)
         .unwrap()
 });
 
@@ -52,6 +69,17 @@ static MF_FOLDER: LazyLock<Regex> =
 static MF_LEGACY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)mediafire\.com/\?([a-z0-9]{10,20})\b").unwrap());
 static PD: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)pixeldrain\.com/(u|l|api/file|api/list)/([A-Za-z0-9]{6,12})\b").unwrap());
+
+static GDRIVE_FILE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(?:drive|docs)\.google\.com/(?:file/d/|open\?(?:[^#]*&)?id=|uc\?(?:[^#]*&)?id=)([A-Za-z0-9_-]{20,})|drive\.usercontent\.google\.com/download\?(?:[^#]*&)?id=([A-Za-z0-9_-]{20,})").unwrap()
+});
+static GDRIVE_FOLDER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)drive\.google\.com/(?:drive/(?:u/\d+/)?folders/|(?:embedded)?folderview\?(?:[^#]*&)?id=)([A-Za-z0-9_-]{20,})").unwrap()
+});
+static RESOURCE_KEY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"resourcekey=([A-Za-z0-9_-]+)").unwrap());
+static ARCHIVE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)archive\.org/(?:details|download)/([A-Za-z0-9][A-Za-z0-9._-]{2,})(?:[^#]*#(flac|mp3))?").unwrap()
+});
 
 pub fn parse_link(raw: &str) -> Option<ParsedLink> {
     let url = raw.replace("&amp;", "&");
@@ -79,6 +107,19 @@ pub fn parse_link(raw: &str) -> Option<ParsedLink> {
     }
     if let Some(c) = MF_FILE.captures(&url).or_else(|| MF_LEGACY.captures(&url)) {
         return Some(simple(Host::Mediafire, LinkKind::File, &c[1].to_lowercase()));
+    }
+    if let Some(c) = GDRIVE_FOLDER.captures(&url) {
+        let key = RESOURCE_KEY.captures(&url).map(|k| k[1].to_string());
+        return Some(ParsedLink { host: Host::Gdrive, kind: LinkKind::Folder, id: c[1].to_string(), key });
+    }
+    if let Some(c) = GDRIVE_FILE.captures(&url) {
+        let id = c.get(1).or(c.get(2))?.as_str().to_string();
+        let key = RESOURCE_KEY.captures(&url).map(|k| k[1].to_string());
+        return Some(ParsedLink { host: Host::Gdrive, kind: LinkKind::File, id, key });
+    }
+    if let Some(c) = ARCHIVE.captures(&url) {
+        let key = c.get(2).map(|m| m.as_str().to_lowercase());
+        return Some(ParsedLink { host: Host::Archive, kind: LinkKind::Folder, id: c[1].to_string(), key });
     }
     if let Some(c) = PD.captures(&url) {
         let kind = if c[1].ends_with('l') || c[1].ends_with("list") { LinkKind::Folder } else { LinkKind::File };
@@ -144,6 +185,40 @@ mod tests {
     fn pixeldrain_formats() {
         assert_eq!(parse_link("https://pixeldrain.com/u/AbC123xy").unwrap().kind, LinkKind::File);
         assert_eq!(parse_link("https://pixeldrain.com/l/AbC123xy").unwrap().kind, LinkKind::Folder);
+    }
+
+    #[test]
+    fn google_drive_formats() {
+        let f = parse_link("https://drive.google.com/file/d/0B1k_7_YtYD_pbG5aLTdKa3VRTGc/view?usp=drive_web&amp;resourcekey=0-lqU4hluusV15KOAaZP56Xg").unwrap();
+        assert_eq!(
+            (f.host, f.kind, f.key.as_deref()),
+            (Host::Gdrive, LinkKind::File, Some("0-lqU4hluusV15KOAaZP56Xg"))
+        );
+        assert_eq!(
+            f.canonical(),
+            "https://drive.google.com/file/d/0B1k_7_YtYD_pbG5aLTdKa3VRTGc/view?resourcekey=0-lqU4hluusV15KOAaZP56Xg"
+        );
+
+        let d = parse_link("https://drive.google.com/drive/folders/0B1k_7_YtYD_pd2ptZmZVZkIyUVU?resourcekey=0-aMBGX44VQbJn4x6F5tO5pg&usp=sharing").unwrap();
+        assert_eq!((d.kind, d.id.as_str()), (LinkKind::Folder, "0B1k_7_YtYD_pd2ptZmZVZkIyUVU"));
+
+        let o = parse_link("https://drive.google.com/open?id=1AbCdEfGhIjKlMnOpQrStUvWxYz").unwrap();
+        assert_eq!((o.kind, o.key), (LinkKind::File, None));
+        assert_eq!(
+            parse_link("https://drive.google.com/drive/u/0/folders/1AbCdEfGhIjKlMnOpQrStUvWxYz").unwrap().kind,
+            LinkKind::Folder
+        );
+    }
+
+    #[test]
+    fn internet_archive_formats() {
+        let a = parse_link("https://archive.org/details/cock-sparrer-we-love-you#flac").unwrap();
+        assert_eq!(
+            (a.host, a.id.as_str(), a.key.as_deref()),
+            (Host::Archive, "cock-sparrer-we-love-you", Some("flac"))
+        );
+        assert_eq!(a.canonical(), "https://archive.org/details/cock-sparrer-we-love-you#flac");
+        assert_eq!(parse_link("https://archive.org/download/some_item/track.mp3").unwrap().id, "some_item");
     }
 
     #[test]

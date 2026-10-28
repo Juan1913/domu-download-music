@@ -30,7 +30,7 @@
 <section class="surface panel">
   <h2>Comprobar un enlace</h2>
   <form onsubmit={check}>
-    <label for="check-url">MEGA, MediaFire, Pixeldrain o magnet</label>
+    <label for="check-url">MEGA, MediaFire, Google Drive, Pixeldrain, Internet Archive o magnet</label>
     <div class="field">
       <LinkSimple size={15} />
       <input id="check-url" bind:value={url} placeholder="https://mega.nz/file/…" autocomplete="off" />

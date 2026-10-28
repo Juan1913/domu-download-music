@@ -392,3 +392,134 @@ async fn api_folder_browser_lists_and_creates_folders() {
     assert_eq!(status, StatusCode::OK);
     assert!(tmp.path().join("Punk").is_dir());
 }
+
+// ------------------------------------------------------------- Google Drive
+
+fn drive_file(name: &str, len: usize) -> ResponseTemplate {
+    ResponseTemplate::new(206)
+        .insert_header("content-type", "audio/mpeg")
+        .insert_header("content-disposition", format!("attachment; filename=\"{name}\"").as_str())
+        .insert_header("content-range", format!("bytes 0-0/{len}").as_str())
+        .set_body_bytes(mp3_320())
+}
+
+#[tokio::test]
+async fn google_drive_public_and_private_files() {
+    let (server, http) = mock().await;
+    Mock::given(path("/gdrive-dl/download"))
+        .and(query_param("id", "1PublicFileId0000000000"))
+        .respond_with(drive_file("01 Ska.mp3", 7_340_032))
+        .mount(&server)
+        .await;
+    Mock::given(path("/gdrive-dl/download"))
+        .and(query_param("id", "1PrivateFileId000000000"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw("<html>Sign in</html>", "text/html; charset=utf-8"))
+        .mount(&server)
+        .await;
+
+    let ok = hosts::check(&http, &parse_link("https://drive.google.com/file/d/1PublicFileId0000000000/view").unwrap())
+        .await
+        .unwrap();
+    assert_eq!((ok.name.as_str(), ok.size), ("01 Ska.mp3", 7_340_032));
+    assert_eq!(ok.audio.and_then(|a| a.bitrate), Some(320));
+
+    let err = hosts::check(&http, &parse_link("https://drive.google.com/file/d/1PrivateFileId000000000/view").unwrap())
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("Google Drive"), "{err}");
+}
+
+#[tokio::test]
+async fn google_drive_folder_lists_subfolders_with_resource_keys() {
+    let (server, http) = mock().await;
+    let root = r#"<html><title>Cock Sparrer - Shock Troops</title>
+        <div class="flip-entry" id="entry-1TrackOneId000000000"><a href="https://drive.google.com/file/d/1TrackOneId000000000/view?usp=drive_web&amp;resourcekey=0-abc"><div class="flip-entry-title">01 Where Are They Now.mp3</div></a></div>
+        <div class="flip-entry" id="entry-1SubFolderId00000000"><a href="https://drive.google.com/drive/folders/1SubFolderId00000000"><div class="flip-entry-title">Bonus</div></a></div></html>"#;
+    let sub = r#"<html><title>Bonus</title>
+        <div class="flip-entry" id="entry-1TrackTwoId000000000"><a href="https://drive.google.com/file/d/1TrackTwoId000000000/view"><div class="flip-entry-title">02 Riot Squad.mp3</div></a></div></html>"#;
+    Mock::given(path("/gdrive/embeddedfolderview"))
+        .and(query_param("id", "1FolderId0000000000000"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(root))
+        .mount(&server)
+        .await;
+    Mock::given(path("/gdrive/embeddedfolderview"))
+        .and(query_param("id", "1SubFolderId00000000"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(sub))
+        .mount(&server)
+        .await;
+    Mock::given(path("/gdrive-dl/download")).respond_with(drive_file("x.mp3", 4096)).mount(&server).await;
+
+    let link = parse_link("https://drive.google.com/drive/folders/1FolderId0000000000000").unwrap();
+    let info = hosts::check(&http, &link).await.unwrap();
+    assert_eq!(info.name, "Cock Sparrer - Shock Troops");
+    let names: Vec<&str> = info.files.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, ["01 Where Are They Now.mp3", "Bonus/02 Riot Squad.mp3"]);
+
+    let plan = hosts::plan(&http, &link).await.unwrap();
+    let hosts::Source::Direct { url } = &plan.files[0].source else { panic!("direct source expected") };
+    assert!(url.contains("id=1TrackOneId000000000") && url.contains("resourcekey=0-abc"), "{url}");
+}
+
+// --------------------------------------------------------- Internet Archive
+
+fn ia_item(restricted: bool) -> Value {
+    json!({
+        "metadata": { "title": "Shock Troops", "creator": "Cock Sparrer", "access-restricted-item": restricted.to_string() },
+        "files": [
+            { "name": "01.flac", "size": "31000000", "format": "Flac" },
+            { "name": "02.flac", "size": "29000000", "format": "Flac" },
+            { "name": "01.mp3", "size": "7000000", "format": "VBR MP3" },
+            { "name": "02.mp3", "size": "6500000", "format": "VBR MP3" },
+            { "name": "cover.png", "size": "90000", "format": "PNG" }
+        ]
+    })
+}
+
+#[tokio::test]
+async fn internet_archive_items_split_by_format_and_skip_lending() {
+    let (server, http) = mock().await;
+    Mock::given(path("/archive/metadata/shock-troops"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(ia_item(false)))
+        .mount(&server)
+        .await;
+    Mock::given(path("/archive/metadata/lent-only"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(ia_item(true)))
+        .mount(&server)
+        .await;
+    Mock::given(path("/archive/download/shock-troops/01.flac"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"fLaC".to_vec()))
+        .mount(&server)
+        .await;
+    Mock::given(path("/archive/download/shock-troops/01.mp3"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(mp3_320()))
+        .mount(&server)
+        .await;
+
+    let flac =
+        hosts::check(&http, &parse_link("https://archive.org/details/shock-troops#flac").unwrap()).await.unwrap();
+    assert_eq!(flac.files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["01.flac", "02.flac"]);
+    assert_eq!(flac.size, 60_000_000);
+
+    let mp3 = hosts::check(&http, &parse_link("https://archive.org/details/shock-troops#mp3").unwrap()).await.unwrap();
+    assert_eq!(mp3.files.len(), 2);
+    assert_eq!(mp3.audio.and_then(|a| a.bitrate), Some(320));
+
+    let lent =
+        hosts::check(&http, &parse_link("https://archive.org/details/lent-only#flac").unwrap()).await.unwrap_err();
+    assert!(lent.to_string().contains("presta"), "{lent}");
+}
+
+#[tokio::test]
+async fn internet_archive_search_keeps_the_artists_items() {
+    let (server, http) = mock().await;
+    Mock::given(path("/archive/advancedsearch.php"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"response": {"docs": [
+            {"identifier": "shock-troops", "creator": "Cock Sparrer"},
+            {"identifier": "tribute", "creator": ["Various", "Cock Sparrer"]},
+            {"identifier": "other", "creator": "The Business"}
+        ]}})))
+        .mount(&server)
+        .await;
+    let ids = hosts::archive::search(&http, "Cock Sparrer", 10).await.unwrap();
+    assert_eq!(ids, ["shock-troops", "tribute"]);
+}

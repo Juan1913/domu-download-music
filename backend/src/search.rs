@@ -229,6 +229,11 @@ impl Searcher {
             let (me, ctx) = (self.clone(), ctx.shallow());
             checks.spawn(async move { me.torrents(&ctx, deep).await });
         }
+        {
+            // So does the Internet Archive.
+            let (me, ctx) = (self.clone(), ctx.shallow());
+            checks.spawn(async move { me.internet_archive(&ctx, deep).await });
+        }
 
         let _ = tx.send(status("Extrayendo y verificando enlaces…")).await;
         for page in feed_pages {
@@ -382,6 +387,48 @@ impl Searcher {
             }
             let _ = ctx.tx.send(event).await;
         }
+    }
+
+    /// Internet Archive items credited to the artist. Each format set an item
+    /// holds (FLAC, MP3) becomes its own candidate, verified like any link.
+    async fn internet_archive(&self, ctx: &Ctx, deep: bool) {
+        let rows = if deep { 40 } else { 15 };
+        let ids = match hosts::archive::search(&self.client, &ctx.artist, rows).await {
+            Ok(ids) => ids,
+            Err(e) => {
+                tracing::debug!("Internet Archive: {e:#}");
+                return;
+            }
+        };
+        let items = futures::stream::iter(ids)
+            .map(|id| async move { hosts::archive::item(&self.client, &id).await.ok().map(|item| (id, item)) })
+            .buffer_unordered(6)
+            .filter_map(|x| async move { x })
+            .collect::<Vec<_>>()
+            .await;
+        let mut candidates = vec![];
+        for (id, item) in items {
+            for set in &item.sets {
+                let link = ParsedLink {
+                    host: Host::Archive,
+                    kind: LinkKind::Folder,
+                    id: id.clone(),
+                    key: Some(set.to_string()),
+                };
+                if !ctx.seen_links.lock().unwrap().insert(link.canonical()) {
+                    continue;
+                }
+                candidates.push(Candidate {
+                    link,
+                    page_url: format!("https://archive.org/details/{id}"),
+                    page_title: item.title.clone(),
+                    context: String::new(),
+                    label: item.title.clone(),
+                });
+            }
+        }
+        ctx.progress.lock().unwrap().links_found += candidates.len();
+        futures::stream::iter(candidates).for_each_concurrent(6, |c| self.verify(c, ctx)).await;
     }
 
     async fn verify(&self, c: Candidate, ctx: &Ctx) {

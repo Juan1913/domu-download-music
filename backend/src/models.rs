@@ -9,6 +9,8 @@ pub enum Host {
     Mediafire,
     Pixeldrain,
     Torrent,
+    Gdrive,
+    Archive,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]

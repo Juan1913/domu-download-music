@@ -17,6 +17,8 @@ export const hostLabel: Record<Host, string> = {
   mediafire: 'MediaFire',
   pixeldrain: 'Pixeldrain',
   torrent: 'Torrent',
+  gdrive: 'Google Drive',
+  archive: 'Internet Archive',
 }
 
 /** Main quality text, e.g. "FLAC 24-bit / 96 kHz" or "MP3 320 kbps". */

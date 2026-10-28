@@ -12,6 +12,9 @@ pub struct Endpoints {
     pub pixeldrain_api: String,
     pub apibay: String,
     pub ipify: String,
+    pub gdrive_web: String,
+    pub gdrive_download: String,
+    pub archive: String,
 }
 
 impl Default for Endpoints {
@@ -23,6 +26,9 @@ impl Default for Endpoints {
             pixeldrain_api: "https://pixeldrain.com/api".into(),
             apibay: "https://apibay.org".into(),
             ipify: "https://api.ipify.org".into(),
+            gdrive_web: "https://drive.google.com".into(),
+            gdrive_download: "https://drive.usercontent.google.com".into(),
+            archive: "https://archive.org".into(),
         }
     }
 }
@@ -38,6 +44,9 @@ impl Endpoints {
             pixeldrain_api: format!("{base}/pixeldrain/api"),
             apibay: format!("{base}/apibay"),
             ipify: format!("{base}/ipify"),
+            gdrive_web: format!("{base}/gdrive"),
+            gdrive_download: format!("{base}/gdrive-dl"),
+            archive: format!("{base}/archive"),
         }
     }
 }

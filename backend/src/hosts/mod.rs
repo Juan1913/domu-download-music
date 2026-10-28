@@ -1,5 +1,7 @@
 //! Host-agnostic entry points: verify a link, and expand it into downloadable files.
 
+pub mod archive;
+pub mod gdrive;
 pub mod mediafire;
 pub mod mega;
 pub mod pixeldrain;
@@ -95,6 +97,39 @@ pub async fn plan(client: &Http, link: &ParsedLink) -> Result<Plan> {
             }
         },
         (Host::Torrent, _) => bail!("los torrents se descargan con el cliente BitTorrent"),
+        (Host::Gdrive, LinkKind::File) => {
+            let (name, size, url) = gdrive::check_file(client, &link.id, link.key.as_deref()).await?;
+            let mut f = PlannedFile::new(name.clone(), size, Source::Direct { url: url.clone() });
+            f.prefetched = Some((url, None));
+            (name, false, vec![f])
+        }
+        (Host::Gdrive, LinkKind::Folder) => {
+            let (name, files) = gdrive::list_folder(client, &link.id, link.key.as_deref()).await?;
+            // The listing is public even when its files aren't: probe one for real.
+            let first = files.first().context("la carpeta de Google Drive está vacía")?;
+            gdrive::check_file(client, &first.id, first.resource_key.as_deref()).await?;
+            let files = files
+                .into_iter()
+                .map(|f| {
+                    let url = gdrive::download_url(client, &f.id, f.resource_key.as_deref());
+                    PlannedFile::new(f.path, 0, Source::Direct { url })
+                })
+                .collect();
+            (name, true, files)
+        }
+        (Host::Archive, _) => {
+            let item = archive::item(client, &link.id).await?;
+            let set = link.key.as_deref().filter(|k| item.sets.contains(k)).unwrap_or(item.sets[0]);
+            let files = item
+                .files(set)
+                .into_iter()
+                .map(|f| {
+                    let url = archive::download_url(client, &link.id, &f.name);
+                    PlannedFile::new(f.name, f.size, Source::Direct { url })
+                })
+                .collect();
+            (item.title, true, files)
+        }
         (Host::Pixeldrain, LinkKind::File) => {
             let (name, size) = pixeldrain::check_file(client, &link.id).await?;
             let f = PlannedFile::new(
