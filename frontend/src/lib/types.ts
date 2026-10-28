@@ -39,8 +39,11 @@ export interface SearchResult {
 }
 
 export interface Album {
-  /** MusicBrainz release-group id; cover art is looked up with it. */
+  /** MusicBrainz release-group id; cover art is looked up with it. Empty for
+   * albums MusicBrainz lacks (requested from a genre page). */
   id: string
+  /** Art from another source (Discogs) when there is no MusicBrainz id. */
+  cover_url?: string
   title: string
   year: number | null
   kind: 'Album' | 'EP' | 'Live' | 'Compilation'
@@ -102,11 +105,46 @@ export interface CheckResponse {
 }
 
 /** Screens reachable from the sidebar. */
-export type View = 'search' | 'downloads' | 'check' | 'settings' | 'help'
+export type View = 'search' | 'genres' | 'downloads' | 'check' | 'settings' | 'help'
 
 export interface DirListing {
   path: string
   parent: string | null
   dirs: string[]
   shortcuts: { label: string; path: string }[]
+}
+
+/** A genre is a Discogs query plus client-side rules (see backend genres.rs). */
+export interface GenreDef {
+  id: string
+  name: string
+  description: string
+  genre: string | null
+  style: string | null
+  require_styles: string[]
+  exclude_styles: string[]
+  exclude_genres: string[]
+  country: string | null
+  years: [number, number] | null
+  screen_rac: boolean
+  builtin: boolean
+}
+
+export interface GenreAlbum {
+  master_id: number
+  artist: string
+  title: string
+  year: number | null
+  country: string | null
+  styles: string[]
+  cover: string | null
+  have: number
+}
+
+export interface GenreResult {
+  genre: GenreDef
+  albums: GenreAlbum[]
+  artists: { name: string; albums: number; have: number }[]
+  hidden: { artist: string; reason: string }[]
+  discogs_total: number
 }

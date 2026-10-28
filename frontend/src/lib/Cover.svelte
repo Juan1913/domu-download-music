@@ -1,10 +1,10 @@
 <script lang="ts">
   import VinylRecord from 'phosphor-svelte/lib/VinylRecordIcon'
 
-  /** Album art from the Cover Art Archive, or a neutral placeholder. Fills its parent. */
-  let { id = null, size = 250 }: { id?: string | null; size?: 250 | 500 } = $props()
+  /** Album art from the Cover Art Archive (or a direct `url`), else a neutral placeholder. Fills its parent. */
+  let { id = null, url = null, size = 250 }: { id?: string | null; url?: string | null; size?: 250 | 500 } = $props()
   let failed = $state(false)
-  const src = $derived(id && !failed ? `https://coverartarchive.org/release-group/${id}/front-${size}` : null)
+  const src = $derived(failed ? null : id ? `https://coverartarchive.org/release-group/${id}/front-${size}` : url)
 </script>
 
 {#if src}

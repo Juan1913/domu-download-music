@@ -1,4 +1,4 @@
-import type { CheckResponse, DirListing, Job, Quality, RemoteFile, SearchEvent } from './types'
+import type { CheckResponse, DirListing, GenreDef, GenreResult, Job, Quality, RemoteFile, SearchEvent } from './types'
 
 async function json<T>(resp: Response): Promise<T> {
   const body = await resp.json().catch(() => ({}))
@@ -12,8 +12,10 @@ export function search(
   deep: boolean,
   onEvent: (e: SearchEvent) => void,
   onError: () => void,
+  album?: string,
 ): () => void {
-  const es = new EventSource(`/api/search?q=${encodeURIComponent(query)}&deep=${deep ? 1 : 0}`)
+  const extra = album ? `&album=${encodeURIComponent(album)}` : ''
+  const es = new EventSource(`/api/search?q=${encodeURIComponent(query)}&deep=${deep ? 1 : 0}${extra}`)
   es.onmessage = (msg) => {
     const event = JSON.parse(msg.data) as SearchEvent
     onEvent(event)
@@ -95,4 +97,43 @@ export async function listDownloads(): Promise<Job[]> {
 
 export async function removeDownload(id: string): Promise<void> {
   await fetch(`/api/downloads/${id}`, { method: 'DELETE' })
+}
+
+export async function listGenres(): Promise<{ genres: GenreDef[]; blocked: string[] }> {
+  return json(await fetch('/api/genres'))
+}
+
+export async function saveGenre(def: GenreDef): Promise<GenreDef> {
+  return json(await post('/api/genres', def))
+}
+
+export async function deleteGenre(id: string): Promise<void> {
+  const resp = await fetch(`/api/genres/${encodeURIComponent(id)}`, { method: 'DELETE' })
+  if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).error ?? 'No se pudo borrar')
+}
+
+/** Hide (`true`) or force-show (`false`) an artist in screened genres. */
+export async function blockArtist(artist: string, blocked: boolean): Promise<void> {
+  const resp = await post('/api/genres/block', { artist, blocked })
+  if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).error ?? 'No se pudo guardar')
+}
+
+export type GenreEvent =
+  | { type: 'status'; message: string }
+  | { type: 'error'; message: string }
+  | { type: 'result'; result: GenreResult }
+
+/** Explores a genre (Discogs + RAC screen), streaming progress. Returns a stop function. */
+export function exploreGenre(id: string, onEvent: (e: GenreEvent) => void): () => void {
+  const es = new EventSource(`/api/genres/${encodeURIComponent(id)}/explore`)
+  es.onmessage = (msg) => {
+    const ev = JSON.parse(msg.data) as GenreEvent
+    onEvent(ev)
+    if (ev.type !== 'status') es.close()
+  }
+  es.onerror = () => {
+    es.close()
+    onEvent({ type: 'error', message: 'Se perdió la conexión con el servidor.' })
+  }
+  return () => es.close()
 }

@@ -2,6 +2,7 @@ mod api;
 mod downloads;
 mod engines;
 mod fsbrowse;
+mod genres;
 mod hosts;
 mod http;
 #[cfg(test)]
@@ -57,7 +58,9 @@ async fn main() -> anyhow::Result<()> {
     let download_dir = download_dir.canonicalize()?;
 
     let torrents = Arc::new(TorrentClient::new(download_dir.clone()));
+    let genres = Arc::new(genres::Genres::new(http.client().clone(), data_dir.clone()));
     let state = AppState {
+        genres,
         searcher: Arc::new(Searcher::new(http.clone(), BlogStore::load(data_dir.join("blogs.txt")))),
         downloads: Arc::new(Manager::new(http, torrents.clone(), download_dir, data_dir.join("settings.json"))),
         torrents,

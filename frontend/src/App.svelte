@@ -27,6 +27,8 @@
   import ResultRow from './lib/ResultRow.svelte'
   import SettingsView from './lib/SettingsView.svelte'
   import Sidebar from './lib/Sidebar.svelte'
+  import GenresView from './lib/GenresView.svelte'
+  import { toasts } from './lib/toasts.svelte'
   import Toaster from './lib/Toaster.svelte'
   import type { Album, Discography, Progress, SearchResult, View } from './lib/types'
 
@@ -96,7 +98,41 @@
 
   const checkedPct = $derived(progress && progress.links_found ? (progress.links_checked / progress.links_found) * 100 : 0)
 
-  function run(e?: SubmitEvent) {
+  /** Album to open once the discography arrives (picked from a genre page). */
+  let pendingAlbum = $state<{ title: string; cover: string | null } | null>(null)
+
+  const simplify = (s: string) =>
+    s
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim()
+
+  $effect(() => {
+    if (!pendingAlbum || !discography) return
+    const want = simplify(pendingAlbum.title)
+    const albums = discography.albums
+    const hit =
+      albums.find((a) => simplify(a.title) === want) ??
+      albums.find((a) => simplify(a.title).includes(want) || want.includes(simplify(a.title)))
+    if (hit) {
+      if (!hit.id && pendingAlbum.cover) hit.cover_url = pendingAlbum.cover
+      openAlbum(hit)
+    } else {
+      toasts.push('info', `No encontré «${pendingAlbum.title}»; te muestro el artista.`)
+    }
+    pendingAlbum = null
+  })
+
+  /** From a genre page: deep-search the artist and open the album if given. */
+  function pickFromGenre(artist: string, album?: string, cover?: string | null) {
+    pendingAlbum = album ? { title: album, cover: cover ?? null } : null
+    query = artist
+    run(undefined, true)
+  }
+
+  function run(e?: SubmitEvent, forceDeep = false) {
     e?.preventDefault()
     const q = query.trim()
     if (!q) return
@@ -116,7 +152,7 @@
     status = 'Iniciando búsqueda…'
     stop = search(
       q,
-      prefs.deep,
+      forceDeep || prefs.deep,
       (ev) => {
         switch (ev.type) {
           case 'status':
@@ -148,6 +184,7 @@
         }
         running = false
       },
+      pendingAlbum?.title,
     )
   }
 
@@ -262,6 +299,8 @@
         }} />
     {:else if view === 'check'}
       <div class="page narrow"><h1 class="page-title">Comprobar un enlace</h1><CheckLink /></div>
+    {:else if view === 'genres'}
+      <GenresView onpick={pickFromGenre} />
     {:else if view === 'settings'}
       <SettingsView />
     {:else if view === 'help'}

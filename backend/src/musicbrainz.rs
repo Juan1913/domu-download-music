@@ -44,22 +44,38 @@ impl MusicBrainz {
         Self { client, last_call: tokio::sync::Mutex::new(None), cache: Mutex::new(HashMap::new()) }
     }
 
+    /// Rate-limited GET that retries while MusicBrainz answers "busy"
+    /// (it sends 503 or a JSON error under load).
     async fn get(&self, path: &str, query: &[(&str, &str)]) -> Result<Value> {
         let mut last = self.last_call.lock().await;
-        if let Some(t) = *last {
-            let wait = MIN_INTERVAL.saturating_sub(t.elapsed());
-            tokio::time::sleep(wait).await;
+        let mut error = anyhow::anyhow!("MusicBrainz no respondió");
+        for attempt in 0..4u32 {
+            let gap = MIN_INTERVAL + Duration::from_secs(2 * attempt as u64);
+            if let Some(t) = *last {
+                tokio::time::sleep(gap.saturating_sub(t.elapsed())).await;
+            }
+            let resp = self
+                .client
+                .get(format!("{API}/{path}"))
+                .query(query)
+                .query(&[("fmt", "json")])
+                .header(reqwest::header::USER_AGENT, "Domu/0.1 (local music finder)")
+                .send()
+                .await;
+            *last = Some(Instant::now());
+            match resp {
+                Ok(r) if r.status().is_success() => {
+                    let v: Value = r.json().await?;
+                    match v.get("error").and_then(Value::as_str) {
+                        Some(e) => error = anyhow::anyhow!("MusicBrainz: {e}"),
+                        None => return Ok(v),
+                    }
+                }
+                Ok(r) => error = anyhow::anyhow!("MusicBrainz respondió {}", r.status()),
+                Err(e) => error = e.into(),
+            }
         }
-        let resp = self
-            .client
-            .get(format!("{API}/{path}"))
-            .query(query)
-            .query(&[("fmt", "json")])
-            .header(reqwest::header::USER_AGENT, "Domu/0.1 (local music finder)")
-            .send()
-            .await;
-        *last = Some(Instant::now());
-        Ok(resp?.error_for_status()?.json().await?)
+        Err(error)
     }
 
     pub async fn discography(&self, artist: &str) -> Option<Discography> {

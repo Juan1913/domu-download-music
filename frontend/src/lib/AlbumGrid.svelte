@@ -42,7 +42,7 @@
       {#each found as a (a.id || a.title)}
         {@const s = stats.get(a.title)!}
         <button class="card" onclick={() => onopen(a)} title="Ver los enlaces de «{a.title}»">
-          <span class="art"><Cover id={a.id} /></span>
+          <span class="art"><Cover id={a.id} url={a.cover_url} /></span>
           <span class="title">{a.title}</span>
           <span class="meta">
             <span class="mono">{a.year ?? '----'}</span>

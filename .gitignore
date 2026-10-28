@@ -9,3 +9,6 @@ searxng/settings.yml
 backend/.env
 # Learned at runtime from searches; the committed seed is blogs.seed.txt.
 backend/data/blogs.txt
+backend/data/genres.json
+backend/data/rac-artists.json
+backend/data/art-cache.json

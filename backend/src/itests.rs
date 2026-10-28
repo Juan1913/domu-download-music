@@ -301,6 +301,7 @@ async fn torrent_search_keeps_relevant_hits_only() {
 fn app(tmp: &Path, http: Http) -> axum::Router {
     let torrents = Arc::new(TorrentClient::new(tmp.to_path_buf()));
     let state = AppState {
+        genres: Arc::new(crate::genres::Genres::new(reqwest::Client::new(), tmp.to_path_buf())),
         searcher: Arc::new(Searcher::new(http.clone(), BlogStore::load(tmp.join("blogs.txt")))),
         downloads: Arc::new(Manager::new(http, torrents.clone(), tmp.to_path_buf(), tmp.join("settings.json"))),
         torrents,

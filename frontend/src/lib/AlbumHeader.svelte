@@ -20,7 +20,7 @@
 <section class="album">
   <button class="back" onclick={onback}><ArrowLeft size={16} /> Discografía</button>
   <div class="head">
-    <div class="art"><Cover id={album.id} /></div>
+    <div class="art"><Cover id={album.id} url={album.cover_url} /></div>
     <div class="text">
       <p class="kicker">{kindLabel[album.kind]}{album.year ? ` de ${album.year}` : ''}</p>
       <h1>{album.title}</h1>

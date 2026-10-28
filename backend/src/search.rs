@@ -15,7 +15,7 @@ use tokio::task::JoinSet;
 use crate::http::Http;
 use crate::links::{ParsedLink, find_links};
 use crate::models::{Host, LinkInfo, LinkKind, Progress, SearchEvent, SearchResult};
-use crate::musicbrainz::{Album, MusicBrainz, match_album};
+use crate::musicbrainz::{Album, Discography, MusicBrainz, match_album};
 use crate::util::{html_to_text, matches_all, normalize, slice_chars, tokens, truncate};
 use crate::{engines, hosts, quality, torrents};
 
@@ -179,7 +179,10 @@ impl Searcher {
         }
     }
 
-    pub async fn run(self: Arc<Self>, query: String, deep: bool, tx: mpsc::Sender<SearchEvent>) {
+    /// `album`: a specific album the user asked for (e.g. from a genre page).
+    /// It joins the discography when MusicBrainz lacks it, so it still gets
+    /// its own queries and matched links.
+    pub async fn run(self: Arc<Self>, query: String, deep: bool, album: Option<String>, tx: mpsc::Sender<SearchEvent>) {
         let toks = tokens(&query);
         if toks.is_empty() {
             let _ = tx.send(SearchEvent::Done(Progress::default())).await;
@@ -211,6 +214,7 @@ impl Searcher {
             let _ = tx.send(SearchEvent::Warning { message }).await;
         }
         let mut ctx = ctx;
+        let disco = with_requested_album(disco, &query, album.as_deref());
         if let Some(d) = disco {
             ctx.albums = Arc::new(d.albums.clone());
             if !d.artist.is_empty() {
@@ -515,6 +519,22 @@ impl Searcher {
     }
 }
 
+/// Adds the requested album to the discography when it isn't there (or
+/// builds a one-album discography if MusicBrainz returned nothing).
+fn with_requested_album(disco: Option<Discography>, artist: &str, album: Option<&str>) -> Option<Discography> {
+    let Some(title) = album.map(str::trim).filter(|t| !t.is_empty()) else { return disco };
+    let mut d = disco.unwrap_or_else(|| Discography {
+        artist: artist.trim().to_string(),
+        disambiguation: String::new(),
+        albums: vec![],
+    });
+    let wanted = normalize(title);
+    if !d.albums.iter().any(|a| normalize(&a.title) == wanted) {
+        d.albums.insert(0, Album { id: String::new(), title: title.to_string(), year: None, kind: "Album".into() });
+    }
+    Some(d)
+}
+
 fn build_result(c: &Candidate, info: LinkInfo, ctx: &Ctx) -> SearchResult {
     let toks = &ctx.toks;
     let quality = quality::detect(&info, &c.context, &c.page_title);
@@ -653,6 +673,15 @@ fn label_from(segment: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn requested_album_joins_the_discography_once() {
+        let d = with_requested_album(None, "Prince Buster", Some("Ten Commandments Of Man")).unwrap();
+        assert_eq!((d.artist.as_str(), d.albums.len()), ("Prince Buster", 1));
+        let again = with_requested_album(Some(d), "Prince Buster", Some("ten commandments of man")).unwrap();
+        assert_eq!(again.albums.len(), 1, "no duplicate when the title already exists");
+        assert!(with_requested_album(None, "x", None).is_none());
+    }
 
     #[test]
     fn label_skips_generic_lines() {
