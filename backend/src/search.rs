@@ -55,20 +55,18 @@ struct Candidate {
     label: String,
 }
 
-/// Blogger blogs worth querying directly through their search feed. The list
-/// starts from a seed file and grows with every blog that yields links.
+/// Blogger blogs worth querying directly through their search feed. Nothing is
+/// hardcoded: the list starts empty and is learned from the web searches, so it
+/// grows with every blog that yields links.
 pub struct BlogStore {
     path: PathBuf,
     blogs: Mutex<Vec<String>>,
 }
 
 impl BlogStore {
-    /// Loads the learned list at `path`, or the committed seed list next to
-    /// it (`blogs.seed.txt`) on first run.
+    /// Loads the list learned in earlier searches from `path` (empty at first).
     pub fn load(path: PathBuf) -> Self {
-        let seed = path.with_file_name("blogs.seed.txt");
         let blogs = std::fs::read_to_string(&path)
-            .or_else(|_| std::fs::read_to_string(&seed))
             .unwrap_or_default()
             .lines()
             .map(|l| l.trim().to_lowercase())
@@ -198,7 +196,7 @@ impl Searcher {
             albums: Arc::new(vec![]),
             artist: query.trim().to_string(),
         };
-        let _ = tx.send(status("Buscando en la web y en blogs conocidos…")).await;
+        let _ = tx.send(status("Buscando en toda la web…")).await;
 
         // Phase 1: general web queries, known blogs and (deep) the discography.
         let known_blogs = self.blogs.top(MAX_BLOGS_PER_SEARCH);
@@ -260,26 +258,27 @@ impl Searcher {
                 checks.abort_all();
                 return;
             }
+        }
 
-            // Phase 2b: blogs discovered during this very search.
-            let new_blogs: Vec<String> = {
-                let queried = ctx.blogs_queried.lock().unwrap();
-                ctx.seen_pages
-                    .lock()
-                    .unwrap()
-                    .iter()
-                    .filter_map(|u| blogspot_host(&format!("https://{u}")))
-                    .filter(|h| !queried.contains(h))
-                    .collect::<HashSet<_>>()
-                    .into_iter()
-                    .collect()
-            };
-            if !new_blogs.is_empty() {
-                let _ = tx.send(status(&format!("Revisando {} blogs nuevos encontrados…", new_blogs.len()))).await;
-                ctx.blogs_queried.lock().unwrap().extend(new_blogs.iter().cloned());
-                for page in self.blogger_search(&query, new_blogs, feed_size).await {
-                    self.ingest(&ctx, Some(page), &mut checks);
-                }
+        // Phase 2b: blogs discovered during this very search (any mode: the
+        // blog list is learned, so this is how new blogs are found).
+        let new_blogs: Vec<String> = {
+            let queried = ctx.blogs_queried.lock().unwrap();
+            ctx.seen_pages
+                .lock()
+                .unwrap()
+                .iter()
+                .filter_map(|u| blogspot_host(&format!("https://{u}")))
+                .filter(|h| !queried.contains(h))
+                .collect::<HashSet<_>>()
+                .into_iter()
+                .collect()
+        };
+        if !new_blogs.is_empty() {
+            let _ = tx.send(status(&format!("Revisando {} blogs nuevos encontrados…", new_blogs.len()))).await;
+            ctx.blogs_queried.lock().unwrap().extend(new_blogs.iter().cloned());
+            for page in self.blogger_search(&query, new_blogs, feed_size).await {
+                self.ingest(&ctx, Some(page), &mut checks);
             }
         }
 

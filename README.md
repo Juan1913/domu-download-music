@@ -29,8 +29,9 @@ caliente en http://localhost:5173.
 ## Cómo funciona
 
 1. **Descubrimiento.** Consultas a SearXNG (o a Brave), más el buscador interno
-   de cada blog de Blogger conocido. Los blogs que aportan enlaces se recuerdan
-   en `backend/data/blogs.txt` (la lista inicial es `blogs.seed.txt`). Con la
+   de cada blog de Blogger que aparece en los resultados (no hay ninguna lista
+   fija: los blogs que aportan enlaces se recuerdan en `backend/data/blogs.txt`
+   y se reutilizan en búsquedas futuras). Con la
    **búsqueda profunda** se trae además la discografía de MusicBrainz y se busca
    disco por disco, en la web y en torrents.
 2. **Extracción.** Enlaces de MEGA (formatos nuevo y antiguo, archivos y

@@ -245,14 +245,19 @@ impl Engines {
 }
 
 fn rate_limit_warning() -> String {
-    "Brave limitó las búsquedas web por unos minutos; se usan solo los blogs conocidos. \
+    "Brave limitó las búsquedas web por unos minutos; solo se usan los blogs ya descubiertos. \
      Configura BRAVE_API_KEY o SEARXNG_URL para evitarlo."
         .into()
 }
 
 /// Few, broad queries for keyless engines that rate-limit.
 fn light_queries(a: &str) -> Vec<String> {
-    vec![format!("\"{a}\" mega OR mediafire"), format!("\"{a}\" discografia descargar"), format!("\"{a}\" flac")]
+    vec![
+        format!("\"{a}\" mega OR mediafire"),
+        format!("\"{a}\" discografia descargar"),
+        format!("\"{a}\" flac"),
+        format!("site:blogspot.com \"{a}\" descargar"),
+    ]
 }
 
 pub fn full_queries(a: &str) -> Vec<String> {
@@ -263,6 +268,9 @@ pub fn full_queries(a: &str) -> Vec<String> {
         format!("\"{a}\" discografia descargar"),
         format!("\"{a}\" blogspot mega"),
         format!("\"{a}\" pixeldrain"),
+        format!("site:blogspot.com \"{a}\" descargar"),
+        format!("site:blogspot.com \"{a}\" download"),
+        format!("\"{a}\" discografia completa blog"),
     ]
 }
 
